@@ -29,6 +29,11 @@ app.get('/engine/:file', (req, res) => {
   res.sendFile(nm('stockfish', 'bin', f));
 });
 
+// Three.js (3D 화면): 본체와 필요한 확장 모듈만
+const threeOpts = { maxAge: '1d', fallthrough: false };
+app.use('/vendor/three/build', express.static(nm('three', 'build'), threeOpts));
+app.use('/vendor/three/examples/jsm', express.static(nm('three', 'examples', 'jsm'), threeOpts));
+
 app.use(express.static(path.join(__dirname, 'public'), {
   etag: true,
   setHeaders(res, file) {

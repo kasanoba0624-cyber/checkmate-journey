@@ -7,6 +7,7 @@
 <title>체크메이트 저니</title>
 <link rel="icon" href="/pieces/wN.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/style.css">
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
 </head>
 <body>
 <div id="app">
@@ -68,6 +69,8 @@
 
   <!-- 대국 화면 -->
   <section id="scr-game" class="screen">
+    <div id="view3d"></div>
+    <div class="loading3d" id="loading3d" hidden><div class="ld-title">커피숍을 준비하는 중…</div><div class="ld-bar"><i id="ld-fill"></i></div><div class="ld-pct" id="ld-pct">0%</div></div>
     <div class="game-layout">
       <div class="board-col">
         <div class="player-bar" id="bar-top"></div>
@@ -81,6 +84,7 @@
         <div class="side-head">
           <button class="icon-btn" id="btn-leave" aria-label="나가기">←</button>
           <div class="status" id="status">백 차례</div>
+          <button class="view-btn" id="btn-view" title="3D/2D 전환 (V)">2D</button>
           <button class="icon-btn" id="btn-settings" aria-label="설정">⚙</button>
         </div>
         <div class="moves" id="moves"></div>
@@ -153,8 +157,10 @@
       <label class="toggle-row"><span>자동 퀸 (프로모션 때 바로 퀸)</span><input type="checkbox" id="set-autoqueen"></label>
       <label class="toggle-row"><span>효과음</span><input type="checkbox" id="set-sound"></label>
       <label class="toggle-row"><span>판 좌표 표시</span><input type="checkbox" id="set-coords"></label>
+      <label class="toggle-row"><span>그래픽 품질 <small class="muted">(다음에 3D를 불러올 때 적용)</small></span><select id="set-quality"><option value="low">낮음</option><option value="mid">보통</option><option value="high">높음</option></select></label>
       <div class="about">
         <b>정보</b><br>
+        3D 에셋: Poly Haven (CC0) · 상대 캐릭터: 그라데이션 데스매치 기본 모델<br>
         체스 엔진: Stockfish 19 (Stockfish.js, GPL-3.0) · <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">소스</a><br>
         규칙 판정: chess.js (BSD-2-Clause) · 기물 그림: cburnett (GPL-2.0+/BSD/CC BY-SA 3.0)
       </div>
