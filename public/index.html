@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#16120f">
+<title>체크메이트 저니</title>
+<link rel="icon" href="/pieces/wN.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- 메인 화면 -->
+  <section id="scr-home" class="screen active">
+    <div class="home-wrap">
+      <div class="brand">
+        <img src="/pieces/wN.svg" alt="" class="brand-knight">
+        <div>
+          <h1>체크메이트 저니</h1>
+          <p class="tagline">세계 곳곳의 자리에 앉아 두는 체스</p>
+        </div>
+      </div>
+      <div class="mode-cards">
+        <button class="mode-card" id="btn-bots">
+          <span class="mode-icon">♞</span>
+          <span class="mode-title">봇 매칭</span>
+          <span class="mode-desc">레이팅별 봇 11명과 연습 대국<br>레이팅 변화 없음</span>
+        </button>
+        <button class="mode-card locked" id="btn-online" disabled>
+          <span class="mode-icon">♛</span>
+          <span class="mode-title">온라인 매칭</span>
+          <span class="mode-desc">퀵 매치 · 룸 생성<br>레이팅 변화 있음</span>
+          <span class="soon">준비 중</span>
+        </button>
+      </div>
+      <button class="link-btn" id="btn-settings-home">설정</button>
+    </div>
+  </section>
+
+  <!-- 봇 선택 + 대국 설정 -->
+  <section id="scr-bots" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-go="home" aria-label="뒤로">←</button>
+      <h2>봇 매칭</h2>
+      <span class="engine-state" id="engine-state">엔진 준비 중…</span>
+    </header>
+    <div class="bots-layout">
+      <div class="bot-grid" id="bot-grid"></div>
+      <aside class="setup-panel">
+        <div class="setup-bot" id="setup-bot"></div>
+        <div class="setup-group">
+          <div class="setup-label">시간</div>
+          <div class="chips" id="chips-time"></div>
+        </div>
+        <div class="setup-group">
+          <div class="setup-label">내 색</div>
+          <div class="chips" id="chips-color"></div>
+        </div>
+        <div class="setup-group">
+          <div class="setup-label">봇 생각 연출</div>
+          <div class="chips" id="chips-think"></div>
+        </div>
+        <button class="primary-btn" id="btn-start">대국 시작</button>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 대국 화면 -->
+  <section id="scr-game" class="screen">
+    <div class="game-layout">
+      <div class="board-col">
+        <div class="player-bar" id="bar-top"></div>
+        <div class="board-wrap">
+          <div id="board"></div>
+          <div class="banner" id="banner" hidden></div>
+        </div>
+        <div class="player-bar" id="bar-bottom"></div>
+      </div>
+      <aside class="side-col">
+        <div class="side-head">
+          <button class="icon-btn" id="btn-leave" aria-label="나가기">←</button>
+          <div class="status" id="status">백 차례</div>
+          <button class="icon-btn" id="btn-settings" aria-label="설정">⚙</button>
+        </div>
+        <div class="moves" id="moves"></div>
+        <div class="nav-row">
+          <button class="nav-btn" data-nav="first" aria-label="처음">⏮</button>
+          <button class="nav-btn" data-nav="prev" aria-label="이전">◀</button>
+          <button class="nav-btn" data-nav="next" aria-label="다음">▶</button>
+          <button class="nav-btn" data-nav="last" aria-label="현재">⏭</button>
+        </div>
+        <div class="action-row" id="actions-live">
+          <button class="act-btn" id="btn-undo">무르기</button>
+          <button class="act-btn" id="btn-hint">힌트</button>
+          <button class="act-btn" id="btn-flip">판 뒤집기</button>
+          <button class="act-btn" id="btn-draw">무승부 제안</button>
+          <button class="act-btn danger" id="btn-resign">기권</button>
+        </div>
+        <div class="action-row" id="actions-over" hidden>
+          <button class="act-btn" id="btn-rematch2">재대국</button>
+          <button class="act-btn" id="btn-newbot2">새 상대</button>
+          <button class="act-btn" id="btn-pgn2">기보 보기</button>
+          <button class="act-btn" id="btn-flip2">판 뒤집기</button>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 대국 종료 창 -->
+  <div class="modal" id="modal-end" hidden>
+    <div class="modal-card end-card">
+      <div class="end-title" id="end-title"></div>
+      <div class="end-reason" id="end-reason"></div>
+      <div class="end-players" id="end-players"></div>
+      <div class="end-rating">레이팅 변화 없음 · 봇 매칭</div>
+      <div class="end-buttons">
+        <button class="primary-btn" id="btn-rematch">재대국</button>
+        <button class="ghost-btn" id="btn-newbot">새 상대</button>
+        <button class="ghost-btn" id="btn-pgn">기보 보기</button>
+      </div>
+      <button class="link-btn" id="btn-end-close">판 다시 보기</button>
+    </div>
+  </div>
+
+  <!-- 기보 창 -->
+  <div class="modal" id="modal-pgn" hidden>
+    <div class="modal-card">
+      <h3>기보 (PGN)</h3>
+      <textarea id="pgn-text" readonly spellcheck="false"></textarea>
+      <div class="end-buttons">
+        <button class="primary-btn" id="btn-copy-pgn">복사</button>
+        <button class="ghost-btn" data-close="modal-pgn">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 확인 창 -->
+  <div class="modal" id="modal-confirm" hidden>
+    <div class="modal-card small">
+      <div class="confirm-text" id="confirm-text"></div>
+      <div class="end-buttons">
+        <button class="primary-btn" id="confirm-yes">확인</button>
+        <button class="ghost-btn" id="confirm-no">취소</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 설정 창 -->
+  <div class="modal" id="modal-settings" hidden>
+    <div class="modal-card">
+      <h3>설정</h3>
+      <label class="toggle-row"><span>자동 퀸 (프로모션 때 바로 퀸)</span><input type="checkbox" id="set-autoqueen"></label>
+      <label class="toggle-row"><span>효과음</span><input type="checkbox" id="set-sound"></label>
+      <label class="toggle-row"><span>판 좌표 표시</span><input type="checkbox" id="set-coords"></label>
+      <div class="about">
+        <b>정보</b><br>
+        체스 엔진: Stockfish 19 (Stockfish.js, GPL-3.0) · <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">소스</a><br>
+        규칙 판정: chess.js (BSD-2-Clause) · 기물 그림: cburnett (GPL-2.0+/BSD/CC BY-SA 3.0)
+      </div>
+      <div class="end-buttons"><button class="primary-btn" data-close="modal-settings">닫기</button></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>
