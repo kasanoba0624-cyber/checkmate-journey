@@ -25,7 +25,7 @@ export const BOTS = [
   { id: 'luis', name: '루이스', rating: 2500, style: 'balance', feature: '실수가 거의 없음', intro: '귀족영애물에서 나온 왕자인데 나르시시즘 오지는;;', color: ['#ffe28a', '#b8860b'],
     depth: 14, multipv: 3, temp: 6, randomRate: 0, resign: 0.8 },
   { id: 'zero', name: '제로', rating: 2800, style: 'balance', feature: '최강 봇', intro: '진짜 줬나게 쎕니다', color: ['#9aa0a6', '#202124'],
-    depth: 18, multipv: 1, temp: 0, randomRate: 0, resign: 0.9, movetime: 2500 },
+    depth: 18, multipv: 1, temp: 0, randomRate: 0, resign: 0.9, movetime: 1500 },
 ];
 
 export const STYLE_NAMES = { attack: '공격형', defense: '수비형', position: '포지션형', trap: '함정형', balance: '밸런스형' };
@@ -203,8 +203,9 @@ export function thinkTime({ mode, game, myMs, baseMs, incMs, reason, lines, last
     t *= rnd(1.5, 3);
   }
   if (timed && myMs < baseMs * 0.1) t = kind === 'bullet' ? rnd(200, 600) : t * 0.3;
-  if (kind === 'rapid' && !timed && Math.random() < 0.05 && ply > 20) t = rnd(8000, 15000); // 시간 제한 없을 때는 장고를 짧게
-  else if (kind === 'rapid' && timed && Math.random() < 0.05 && ply > 20) t = rnd(30000, 90000);
+  // 봇 매칭에서는 오래 생각하지 않음: 장고 없음, 한 수 최대 시간을 짧게 (불렛 1.2초, 블리츠 2.5초, 래피드·제한 없음 3초)
+  const cap = kind === 'bullet' ? 1200 : kind === 'blitz' ? 2500 : 3000;
+  t = Math.min(t, rnd(cap * 0.75, cap));
   if (timed) t = Math.min(t, Math.max(150, myMs * 0.25));
   return Math.max(150, t);
 }
