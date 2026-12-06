@@ -88,6 +88,13 @@ async def main():
         pg=await b.new_page(viewport={'width':1366,'height':768}); errs=[]
         pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(URL); await pg.evaluate("localStorage.clear()")
+        # 3단계부터 첫 화면이 닉네임 화면이라 시험용 계정을 하나 만든다
+        await pg.evaluate("""async () => {
+          const nick = 'rig' + Math.random().toString(36).slice(2, 9);
+          const j = await (await fetch('/api/register', {method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({nickname: nick, level: 2})})).json();
+          localStorage.setItem('cj.deviceKey', j.deviceKey); localStorage.setItem('cj.profile', JSON.stringify(j.profile));
+        }""")
+        await pg.reload(); await pg.wait_for_selector('#scr-home.active', timeout=15000)
         await pg.click('#btn-bots'); await pg.wait_for_function("document.querySelector('#engine-state').classList.contains('ok')", timeout=30000)
         await pg.evaluate("Object.assign(__cj.setup,{botId:'captain',time:'5+0',color:'w',think:'fast'}); __cj.newGame()")
         await pg.wait_for_function("__cj.v3 && __cj.v3.ready", timeout=90000); await pg.wait_for_timeout(500)

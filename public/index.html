@@ -12,8 +12,36 @@
 <body>
 <div id="app">
 
+  <!-- 처음 접속: 닉네임과 시작 실력 -->
+  <section id="scr-welcome" class="screen">
+    <div class="welcome-wrap">
+      <div class="brand small">
+        <img src="/pieces/wN.svg" alt="" class="brand-knight">
+        <div><h1>체크메이트 저니</h1><p class="tagline">비밀번호 없이 닉네임만 정하면 바로 시작합니다</p></div>
+      </div>
+      <div class="welcome-card">
+        <div class="wel-error" id="wel-error" hidden></div>
+        <label class="field-label" for="wel-name">닉네임</label>
+        <input id="wel-name" class="text-input" maxlength="12" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="2~12자">
+        <div class="field-msg" id="wel-name-msg">2~12자, 한글·영문·숫자와 _ . - 를 쓸 수 있어요</div>
+        <div class="field-label">내 체스 실력은?</div>
+        <div class="level-grid waiting" id="wel-levels"></div>
+        <button class="link-btn" id="wel-resume-toggle">다른 기기에서 하던 계정이 있어요</button>
+        <div class="wel-resume" id="wel-resume" hidden>
+          <div class="field-msg">하던 기기의 설정에 있는 이어하기 코드를 넣어 주세요</div>
+          <div class="code-row">
+            <input id="wel-code" class="text-input code" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-2345">
+            <button class="primary-btn" id="wel-code-go">이어하기</button>
+          </div>
+          <div class="field-msg bad" id="wel-code-msg"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- 메인 화면 -->
-  <section id="scr-home" class="screen active">
+  <section id="scr-home" class="screen">
+    <button class="home-user" id="home-user" hidden title="내 프로필"></button>
     <div class="home-wrap">
       <div class="brand">
         <img src="/pieces/wN.svg" alt="" class="brand-knight">
@@ -36,6 +64,24 @@
         </button>
       </div>
       <button class="link-btn" id="btn-settings-home">설정</button>
+    </div>
+  </section>
+
+  <!-- 프로필 -->
+  <section id="scr-profile" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-go="home" aria-label="뒤로">←</button>
+      <h2>프로필</h2>
+    </header>
+    <div class="profile-body">
+      <div class="pf-head" id="pf-head"></div>
+      <div class="pf-modes" id="pf-modes"></div>
+      <div class="pf-graph-card">
+        <div class="pf-graph-title">최근 30일 레이팅</div>
+        <div class="pf-legend"><span><i style="background:#338ced"></i>불렛</span><span><i style="background:#e76624"></i>블리츠</span><span><i style="background:#00a888"></i>래피드</span></div>
+        <div class="pf-graph" id="pf-graph"></div>
+      </div>
+      <div class="pf-note" id="pf-note" hidden></div>
     </div>
   </section>
 
@@ -150,10 +196,35 @@
     </div>
   </div>
 
+  <!-- 시작 실력 확인 창 -->
+  <div class="modal" id="modal-level" hidden>
+    <div class="modal-card small level-card">
+      <div class="lv-who"><span id="lv-name"></span> · <span id="lv-pick"></span></div>
+      <div class="lv-title">시작 레이팅은 불렛·블리츠·래피드 모두</div>
+      <div class="lv-num" id="lv-rating">1200</div>
+      <div class="lv-title">입니다</div>
+      <div class="lv-note">시작한 뒤에는 다시 고를 수 없고, 첫 20판 동안 레이팅이 크게 움직여 실제 실력에 빠르게 맞춰집니다.</div>
+      <div class="field-msg bad" id="lv-error" hidden></div>
+      <div class="end-buttons">
+        <button class="primary-btn" id="lv-go">이걸로 시작</button>
+        <button class="ghost-btn" id="lv-back">다시 고르기</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 설정 창 -->
   <div class="modal" id="modal-settings" hidden>
     <div class="modal-card">
       <h3>설정</h3>
+      <div class="set-account" id="set-account" hidden>
+        <div class="sa-row"><span>닉네임</span><b id="sa-name"></b></div>
+        <div class="sa-row"><span>저장</span><span class="sa-storage" id="sa-storage"></span></div>
+        <div class="sa-code-box">
+          <div class="sa-code-label">이어하기 코드 <small class="muted">다른 기기에서 이 코드를 넣으면 같은 계정으로 이어 합니다</small></div>
+          <div class="sa-code-row"><code id="sa-code">••••-••••-••••</code>
+            <button class="mini-btn" id="sa-show">보기</button><button class="mini-btn" id="sa-copy">복사</button><button class="mini-btn" id="sa-new">새 코드</button></div>
+        </div>
+      </div>
       <label class="toggle-row"><span>자동 퀸 (프로모션 때 바로 퀸)</span><input type="checkbox" id="set-autoqueen"></label>
       <label class="toggle-row"><span>효과음</span><input type="checkbox" id="set-sound"></label>
       <label class="toggle-row"><span>판 좌표 표시</span><input type="checkbox" id="set-coords"></label>

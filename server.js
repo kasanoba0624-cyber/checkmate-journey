@@ -1,20 +1,41 @@
 'use strict';
-// 체크메이트 저니 - 웹 서버 (1단계: 정적 파일 + 체스 엔진 파일 제공)
+// 체크메이트 저니 - 웹 서버
 //   GET /            게임 페이지
-//   GET /healthz     상태 확인
+//   GET /healthz     상태 확인 (저장소 종류 포함)
+//   /api/...         계정: 닉네임 등록, 내 정보, 이어하기 코드, 프로필 (server/accounts.js)
 //   GET /vendor/...  chess.js (규칙 판정)
 //   GET /engine/...  Stockfish 19 경량 단일 스레드판 (브라우저 Web Worker)
 const path = require('path');
 const express = require('express');
+const { createStore } = require('./server/store');
+const { accountsRouter } = require('./server/accounts');
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);   // Render 앞단 프록시 뒤의 실제 접속 IP
+
+// 저장소: FIREBASE_SERVICE_ACCOUNT가 있으면 Firestore, 없거나 잘못되면 로컬 파일(임시)
+let store, storeNote = '';
+try { store = createStore(); }
+catch (e) {
+  storeNote = 'Firestore 설정 오류: ' + e.message;
+  delete process.env.FIREBASE_SERVICE_ACCOUNT; delete process.env.FIRESTORE_EMULATOR_HOST;
+  store = createStore();
+}
+let fsCheck = store.kind === 'firestore' ? '확인 중' : '';
+if (store.kind === 'firestore') {
+  store.ping().then(() => { fsCheck = '연결됨'; console.log('Firestore 연결 확인됨'); })
+    .catch((e) => { fsCheck = '연결 실패: ' + e.message; console.error('Firestore 연결 실패 (키·프로젝트·Firestore 데이터베이스 생성 여부를 확인):', e.message); });
+}
+console.log(`저장소: ${store.kind === 'firestore' ? 'Firestore (' + store.projectId + ')' : '로컬 파일 (임시, 서버 재시작 시 사라짐)'}${storeNote ? ' / ' + storeNote : ''}`);
 
 const nm = (...p) => path.join(__dirname, 'node_modules', ...p);
 const ENGINE_FILES = new Set(['stockfish-19-lite-single.js', 'stockfish-19-lite-single.wasm']);
 
-app.get('/healthz', (req, res) => res.type('text/plain').send('ok'));
+app.get('/healthz', (req, res) => res.type('text/plain').send(`ok ${store.kind}${fsCheck ? ' ' + fsCheck : ''}${storeNote ? ' (' + storeNote + ')' : ''}`));
+app.get('/api/status', (req, res) => res.json({ storage: store.kind, persistent: store.kind === 'firestore' && fsCheck !== '' && !fsCheck.startsWith('연결 실패'), check: fsCheck || undefined, note: storeNote || undefined }));
+app.use('/api', accountsRouter(store));
 
 app.get('/vendor/chess.js', (req, res) => {
   res.set('Cache-Control', 'public, max-age=86400');

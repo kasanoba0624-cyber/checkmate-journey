@@ -8,3 +8,6 @@ services:
     startCommand: node server.js
     healthCheckPath: /healthz
     autoDeployTrigger: commit
+    envVars:
+      - key: FIREBASE_SERVICE_ACCOUNT   # Firebase 서비스 계정 키 JSON (Render 대시보드에서 직접 입력)
+        sync: false

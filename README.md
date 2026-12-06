@@ -17,12 +17,35 @@
 - 시험용 배경: 따뜻한 커피숍 (Comfy Café HDRI + 원목 탁자·의자·찻잔·화분·칠판·책장, 찻잔 김·먼지 입자)
 - 그래픽 품질 낮음·보통·높음 (휴대폰은 보통이 기본)
 
+## 3단계: 서버와 계정
+- 처음 접속: 닉네임(2~12자, 한글·영문·숫자 _ . -, 대소문자만 다른 이름도 중복으로 막음, 봇 이름 금지) → 실력 버튼 5개 → "시작 레이팅은 … 입니다" 확인 창
+- 시작 레이팅: 체스 초짜 400 · 기초 800 · 중수 1200 · 꽤 잘함 1600 · 그랜드마스터급 2200 (세 모드 공통, 첫 10판은 '?')
+- 비밀번호 없음: 가입할 때 받은 기기 키를 브라우저에 저장, 서버에는 키의 해시만 저장
+- 이어하기 코드: 설정에서 보기·복사·새로 만들기, 다른 기기의 첫 화면에서 입력하면 같은 계정으로 이어 함
+- 프로필: 세 모드 레이팅·최고 기록·판 수·승무패, 최근 30일 레이팅 그래프
+- 서버가 끊겨도 마지막으로 저장한 정보로 봇 대국은 계속 가능
+
+### 저장소 (Firebase Firestore)
+Render 환경 변수 `FIREBASE_SERVICE_ACCOUNT` 에 Firebase 서비스 계정 키 JSON 전체(또는 base64)를 넣으면 Firestore에 저장합니다.
+값이 없으면 `data/local-store.json` 에 임시로 저장하며, Render 무료 서버에서는 재시작·잠들기 때 사라집니다.
+`/healthz` 에서 `ok firestore 연결됨` 인지 확인할 수 있습니다.
+
+| 컬렉션 | 내용 |
+|---|---|
+| `users/{uid}` | 닉네임, 시작 실력, 모드별 레이팅·판 수·최고·승무패, 레이팅 기록, 이어하기 코드 |
+| `nicknames/n_{소문자 닉네임}` | 닉네임 중복 금지 |
+| `deviceKeys/{sha256}` | 기기 키 해시 → 계정 |
+| `resumeCodes/{코드}` | 이어하기 코드 → 계정 |
+
 ## 실행
 ```
 npm install
 npm start        # http://localhost:3000
 npm test         # 규칙 판정 검사
+node test/accounts.test.mjs http://localhost:3000   # 계정 API 검사 (CJ_TEST=1 로 서버를 켜면 횟수 제한 없이)
+python3 test/rig_check.py http://localhost:3000/    # 상대 캐릭터 자세 검사
 ```
+Firestore 에뮬레이터로 시험할 때: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 FIREBASE_PROJECT_ID=test npm start`
 
 `public/models/opponent.glb` 는 그라데이션 데스매치의 기본 사람 모델(뼈대 33개)을 변환한 것으로, 2단계(3D)에서 상대 캐릭터로 씁니다.
 

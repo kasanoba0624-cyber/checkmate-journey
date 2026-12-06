@@ -5,6 +5,7 @@ import { Board2D } from './board2d.js';
 import { ChessClock, fmtClock } from './clock.js';
 import { BOTS, STYLE_NAMES, chooseBotMove, thinkTime, botAcceptsDraw, isEndgame } from './bots.js';
 import { sfx, unlockAudio, setSound, soundOn } from './sound.js';
+import { initAccount, myName, me, modeOf, ratingText, userAvatar, renderSettingsAccount, openProfile, __account } from './account.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -52,7 +53,7 @@ $$('[data-close]').forEach((b) => b.addEventListener('click', () => { $('#' + b.
 function avatarEl(bot, cls = '') {
   const d = document.createElement('div');
   d.className = 'avatar ' + cls;
-  if (!bot) { d.classList.add('me'); d.textContent = '나'; return d; }
+  if (!bot) return userAvatar(myName(), cls);
   d.style.background = `linear-gradient(145deg, ${bot.color[0]}, ${bot.color[1]})`;
   d.textContent = bot.name[0];
   return d;
@@ -334,9 +335,9 @@ function showEndModal() {
   $('#end-reason').textContent = o.reason;
   const ep = $('#end-players'); ep.innerHTML = '';
   const mk = (bot, label) => { const d = document.createElement('div'); d.className = 'ep'; d.appendChild(avatarEl(bot)); const s = document.createElement('span'); s.textContent = label; d.appendChild(s); return d; };
-  const me = mk(null, '나'), op = mk(G.bot, `${G.bot.name} (${G.bot.rating})`);
+  const meEl = mk(null, myName()), op = mk(G.bot, `${G.bot.name} (${G.bot.rating})`);
   const vs = document.createElement('span'); vs.className = 'vs'; vs.textContent = o.result === '*' ? '—' : o.result.replace('1/2', '½').replace('1/2', '½');
-  if (G.my === 'w') ep.append(me, vs, op); else ep.append(op, vs, me);
+  if (G.my === 'w') ep.append(meEl, vs, op); else ep.append(op, vs, meEl);
   $('#modal-end').hidden = false;
 }
 
@@ -453,8 +454,10 @@ function renderBars() {
     el.appendChild(avatarEl(bot));
     const info = document.createElement('div'); info.className = 'pb-info';
     const nm = document.createElement('div'); nm.className = 'pb-name';
-    nm.textContent = bot ? bot.name : '나';
-    if (bot) { const r = document.createElement('span'); r.className = 'pb-rating'; r.textContent = `(${bot.rating})`; nm.appendChild(r); }
+    nm.textContent = bot ? bot.name : myName();
+    // 내 레이팅: 이 시간 설정에 해당하는 모드(불렛·블리츠·래피드)의 값 (봇 대국은 레이팅에 반영 안 됨)
+    const myR = !bot && me() && modeOf(G.tc) ? ratingText(me().ratings[modeOf(G.tc)]) : '';
+    if (bot || myR) { const r = document.createElement('span'); r.className = 'pb-rating'; r.textContent = `(${bot ? bot.rating : myR})`; nm.appendChild(r); }
     if (bot && G.thinking && !G.over) { const th = document.createElement('span'); th.className = 'pb-think'; th.textContent = '생각 중…'; nm.appendChild(th); }
     info.appendChild(nm);
     const cap = document.createElement('div'); cap.className = 'pb-captured';
@@ -664,7 +667,7 @@ function openPgn() {
   const tc = G.tc.base ? `${G.tc.base * 60}+${G.tc.inc}` : '-';
   const d = G.startedAt;
   const headers = { Event: '체크메이트 저니 봇 매칭', Site: location.host, Date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
-    White: G.my === 'w' ? '나' : `${G.bot.name} (봇 ${G.bot.rating})`, Black: G.my === 'b' ? '나' : `${G.bot.name} (봇 ${G.bot.rating})`, Result: G.over ? G.over.result : '*', TimeControl: tc };
+    White: G.my === 'w' ? myName() : `${G.bot.name} (봇 ${G.bot.rating})`, Black: G.my === 'b' ? myName() : `${G.bot.name} (봇 ${G.bot.rating})`, Result: G.over ? G.over.result : '*', TimeControl: tc };
   if (G.over) headers.Termination = G.over.reason;
   const pgnGame = new Chess(G.startFen);
   for (const [k, v] of Object.entries(headers)) pgnGame.setHeader(k, v);
@@ -694,6 +697,7 @@ function openSettings() {
   $('#set-coords').checked = settings.coords;
   $('#set-quality').value = settings.quality;
   $('#modal-settings').hidden = false;
+  renderSettingsAccount();
 }
 $('#btn-settings').addEventListener('click', openSettings);
 $('#btn-settings-home').addEventListener('click', openSettings);
@@ -729,5 +733,8 @@ window.__cj = {
   load(fen) { token++; engine.stop(); G.game.load(fen); G.startFen = fen; G.snaps = []; G.over = null; G.viewPly = null; G.firstMove = { w: null, b: null }; $('#modal-end').hidden = true; $('#actions-live').hidden = false; $('#actions-over').hidden = true; renderAll({ animate: null }); },
   move: (mv) => applyMove(mv),
   stopBot() { token++; engine.stop(); if (G) G.thinking = false; if (v3 && v3.ready) v3.cancelOpponent(); },
-  renderAll, newGame,
+  renderAll, newGame, account: __account, openProfile,
 };
+
+// 계정 확인 후 홈으로 (처음이면 닉네임·실력 고르는 화면)
+initAccount({ show, toast, confirm: confirmBox, onReady: () => show('home') });
