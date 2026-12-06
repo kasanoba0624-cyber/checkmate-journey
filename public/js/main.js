@@ -6,6 +6,7 @@ import { ChessClock, fmtClock } from './clock.js';
 import { BOTS, STYLE_NAMES, chooseBotMove, thinkTime, botAcceptsDraw, isEndgame } from './bots.js';
 import { sfx, unlockAudio, setSound, soundOn } from './sound.js';
 import { initAccount, myName, me, modeOf, ratingText, userAvatar, flagEl, renderSettingsAccount, openProfile, updateProfile, __account } from './account.js';
+import { SCENES } from './scenes/index.js';
 import { initOnline, connectOnline, openLobby, startQuick, net, setProfileUpdater, MODE_KO, inRoom, backToRoom, leaveRoomToLobby, disconnectOnline } from './online.js';
 
 const $ = (s) => document.querySelector(s);
@@ -41,7 +42,47 @@ const setup = {
   time: store.get('time', 'none'),
   color: store.get('color', 'w'),
   think: store.get('think', 'human'),
+  scene: store.get('scene', 'coffee'),
 };
+settings.onlineScene = store.get('onlineScene', 'coffee');
+
+// ---------------- 배경 고르기 (봇 대국은 설정 화면에서, 온라인은 각자 자기 배경) ----------------
+const sceneDef = (id) => SCENES.find((s) => s.id === id) || SCENES[0];
+function curScene() { return G && G.online ? settings.onlineScene : setup.scene; }
+function renderScenePick(box, get, set) {
+  if (!box) return;
+  box.innerHTML = '';
+  for (const sc of SCENES) {
+    const b = document.createElement('button');
+    b.className = 'scene-card' + (get() === sc.id ? ' sel' : '');
+    b.style.backgroundImage = `url(/assets/bg2d/${sc.id}.webp)`;
+    b.innerHTML = `<span class="sc-name"></span><span class="sc-sub"></span>${sc.clock ? '<i class="sc-tag">시계</i>' : ''}${sc.view3d ? '' : '<i class="sc-tag">2D</i>'}`;
+    b.querySelector('.sc-name').textContent = sc.name; b.querySelector('.sc-sub').textContent = sc.sub || '';
+    b.addEventListener('click', () => { set(sc.id); renderScenePick(box, get, set); });
+    box.appendChild(b);
+  }
+}
+function renderOnlineScenePick() { renderScenePick($('#pick-scene-online'), () => settings.onlineScene, (id) => { settings.onlineScene = id; store.set('onlineScene', id); }); }
+let trainView = null;
+// 대국 화면에 지금 배경을 입힘: 2D 흐린 배경 그림, 기차(2D 전용), 3D 배경 바꾸기
+function applyScene() {
+  const id = curScene(), def = sceneDef(id), scr = $('#scr-game');
+  scr.style.setProperty('--bg2d', `url(/assets/bg2d/${id}.webp)`);
+  scr.classList.toggle('train', id === 'train');
+  $('#btn-view').hidden = !def.view3d;
+  if (id === 'train') {
+    import('./train2d.js').then(({ TrainView }) => { if (!trainView) trainView = new TrainView($('#train-bg')); if (curScene() === 'train') trainView.start(); });
+  } else if (trainView) trainView.stop();
+  $('.ld-title').textContent = `${def.name}${/[가-힣]$/.test(def.name) && ((def.name.charCodeAt(def.name.length - 1) - 0xac00) % 28) ? '을' : '를'} 준비하는 중…`;
+  if (def.view3d && v3 && v3.ready && (!v3.sceneDef || v3.sceneDef.id !== id)) {
+    const ov = $('#loading3d'); ov.hidden = false; $('#ld-fill').style.width = '0%'; $('#ld-pct').textContent = '0%';
+    v3.setScene(id, (k) => { $('#ld-fill').style.width = Math.round(k * 100) + '%'; $('#ld-pct').textContent = Math.round(k * 100) + '%'; })
+      .then(() => { if (G) v3.setClockVisible(G.online ? true : G.clock.timed); layout(); })
+      .catch((e) => { console.error(e); toast('배경을 불러오지 못했어요'); })
+      .finally(() => { ov.hidden = true; });
+  }
+}
+const want3d = () => settings.view3d && sceneDef(curScene()).view3d;
 
 // ---------------- 화면 전환 ----------------
 function show(id) {
@@ -109,6 +150,7 @@ function renderSetup() {
   chipRow($('#chips-time'), TIMES, 'time');
   chipRow($('#chips-color'), COLORS, 'color');
   chipRow($('#chips-think'), THINKS, 'think');
+  renderScenePick($('#pick-scene-bot'), () => setup.scene, (id) => { setup.scene = id; store.set('scene', id); });
 }
 
 $('#btn-bots').addEventListener('click', () => {
@@ -177,10 +219,12 @@ function load3d() {
           lowNear: G.clock.get(G.my) < 10000, lowFar: G.clock.get(G.opp) < 10000 };
       },
     });
-    await v3.init(settings.quality, (k) => { $('#ld-fill').style.width = Math.round(k * 100) + '%'; $('#ld-pct').textContent = Math.round(k * 100) + '%'; });
-    v3.setActive(settings.view3d);
+    const first = sceneDef(curScene()).view3d ? curScene() : 'coffee';
+    await v3.init(settings.quality, (k) => { $('#ld-fill').style.width = Math.round(k * 100) + '%'; $('#ld-pct').textContent = Math.round(k * 100) + '%'; }, first);
+    v3.setActive(want3d());
     if (G) { v3.setOrientation(G.my); v3.setOpponentColor(G.bot.color[1]); v3.setClockVisible(G.clock.timed); renderAll({ animate: null }); }
     layout();
+    if (sceneDef(curScene()).view3d && curScene() !== first) applyScene();
   }).catch((e) => { console.error(e); settings.view3d = false; applyViewMode(); toast('3D 화면을 불러오지 못해 2D로 보여 줍니다'); })
     .finally(() => { ov.hidden = true; });
   return v3Loading;
@@ -188,14 +232,16 @@ function load3d() {
 
 function applyViewMode() {
   const scr = $('#scr-game');
-  scr.classList.toggle('mode3d', settings.view3d);
-  scr.classList.toggle('mode2d', !settings.view3d);
-  $('#btn-view').textContent = settings.view3d ? '2D' : '3D';
-  if (settings.view3d) { if (!v3) load3d(); else v3.setActive(true); }
+  const on3 = want3d();
+  scr.classList.toggle('mode3d', on3);
+  scr.classList.toggle('mode2d', !on3);
+  $('#btn-view').textContent = on3 ? '2D' : '3D';
+  if (on3) { if (!v3) load3d(); else v3.setActive(true); }
   else if (v3) v3.setActive(false);
   layout();
 }
 function toggleView() {
+  if (!sceneDef(curScene()).view3d) return;   // 기차는 2D 전용
   settings.view3d = !settings.view3d; store.set('view3d', settings.view3d);
   applyViewMode();
   if (G) renderAll({ animate: null }); // 보기만 바뀌고 대국 상태·시간은 그대로
@@ -234,6 +280,7 @@ function newGame({ swapColor = false } = {}) {
   if (v3) { v3.setOpponentColor(bot.color[1]); v3.setClockVisible(G.clock.timed); }
   $('#board').classList.toggle('nocoords', !settings.coords);
   show('game');
+  applyScene();
   applyViewMode();
   renderAll({ animate: null });
   sfx.start();
@@ -543,6 +590,16 @@ function renderMoves() {
   const curEl = box.querySelector('.cur');
   if (curEl && G.viewPly !== null) curEl.scrollIntoView({ block: 'nearest' });
   else box.scrollTop = box.scrollHeight;
+  // 기차(휴대폰 앱 화면)의 가로 기보 줄
+  const pm = $('#phone-moves');
+  if (pm) {
+    pm.innerHTML = '';
+    for (let i = 0; i < hist.length; i++) {
+      if (i % 2 === 0) { const n = document.createElement('span'); n.className = 'pm-no'; n.textContent = (i / 2 + 1) + '.'; pm.appendChild(n); }
+      const m = document.createElement('span'); m.className = 'pm-mv' + (i + 1 === cur ? ' cur' : ''); m.textContent = hist[i]; m.addEventListener('click', () => viewPly(i + 1)); pm.appendChild(m);
+    }
+    pm.scrollLeft = pm.scrollWidth;
+  }
 }
 
 function renderStatus() {
@@ -789,6 +846,7 @@ function layout() {
   let bs;
   if (portrait) bs = Math.min(W - pad, H - 2 * (bar + gap) - pad - 220);
   else { const side = short ? 230 : 280; bs = Math.min(H - 2 * (bar + gap) - pad, W - side - 16 - pad); }
+  if ($('#scr-game').classList.contains('train')) bs -= 96;   // 휴대폰 테두리·상태줄·기보 줄 자리
   bs = Math.max(240, Math.floor(bs / 8) * 8);
   document.documentElement.style.setProperty('--bs', bs + 'px');
   if (v3 && v3.ready) requestAnimationFrame(() => {
@@ -863,6 +921,7 @@ function buildOnline(s, { fresh = false } = {}) {
   if (v3) { v3.setOpponentColor(G.bot.color[1]); v3.setClockVisible(true); }
   $('#board').classList.toggle('nocoords', !settings.coords);
   show('game');
+  applyScene();
   applyViewMode();
   if (s.over) setOnlineOver(s.over, { quiet: true });
   else { $('#actions-live').hidden = false; $('#actions-over').hidden = true; }
@@ -1089,3 +1148,6 @@ initAccount({
   onReady: () => { show('home'); connectOnline(); },
   onReset: () => { token++; engine.stop(); if (v3 && v3.ready) v3.cancelOpponent(); G = null; disconnectOnline(); $('#modal-settings').hidden = true; $('#modal-end').hidden = true; },
 });
+
+// 온라인 로비의 '내 배경' 고르기
+renderOnlineScenePick();

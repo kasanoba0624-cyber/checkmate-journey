@@ -2,11 +2,11 @@
 // Board2D 와 같은 모양의 함수(setPosition, select, setHint, setOrientation, askPromotion)를 제공한다.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OpponentRig } from './rig.js';
 import { Clock3D } from './clock3d.js';
+import { Kit, TABLE_TOP } from './scenes/kit.js';
+import { SCENES } from './scenes/index.js';
 
 const S = 0.058;               // 칸 크기 (m)
 const FILES = 'abcdefgh';
@@ -34,7 +34,7 @@ export class View3D {
   }
 
   // ---------------- 초기화 ----------------
-  async init(quality = 'mid', onProgress = () => {}) {
+  async init(quality = 'mid', onProgress = () => {}, sceneId = 'coffee') {
     this.quality = QUALITY[quality] || QUALITY.mid;
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: this.quality.aa, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.pixelRatio));
@@ -52,31 +52,13 @@ export class View3D {
     manager.onProgress = (_, l, t) => { done = l; total = t; onProgress(done / Math.max(1, total)); };
     const gl = new GLTFLoader(manager); gl.setMeshoptDecoder(MeshoptDecoder);
     const load = (n) => gl.loadAsync('/assets/models/' + n + '.glb').then((g) => g.scene);
-    const [hdr, bgTex, chess, table, chair, tea, lamp, plant, board, shelf, books, rigScene] = await Promise.all([
-      new RGBELoader(manager).loadAsync('/assets/env/comfy_cafe_1k.hdr'),
-      new THREE.TextureLoader(manager).loadAsync(`/assets/env/comfy_cafe_bg_${this.quality.bg}.jpg`),
-      load('chess_set'), load('round_wooden_table_01'), load('dining_chair_02'), load('tea_set_01'),
-      load('hanging_industrial_lamp'), load('potted_plant_01'), load('standing_chalkboard_01'),
-      load('wooden_bookshelf_worn'), load('book_encyclopedia_set_01'),
+    const [chess, rigScene, rigSrc] = await Promise.all([
+      load('chess_set'),
       gl.loadAsync('/models/opponent.glb').then((g) => g.scene),
+      gl.loadAsync('/models/opponent.glb').then((g) => g.scene),   // 다른 손님·행인용 원본
     ]);
-
-    // 조명: HDRI(카페)로 환경광·반사, 펜던트 조명 아래 스포트라이트로 그림자
-    hdr.mapping = THREE.EquirectangularReflectionMapping;
-    const pm = new THREE.PMREMGenerator(r);
-    scene.environment = pm.fromEquirectangular(hdr).texture; hdr.dispose(); pm.dispose();
-    scene.environmentIntensity = 0.75;
-    bgTex.colorSpace = THREE.SRGBColorSpace; bgTex.mapping = THREE.EquirectangularReflectionMapping;
-    const sky = new GroundedSkybox(bgTex, 1.45, 14, 48);
-    sky.material.toneMapped = false; sky.position.y = 1.45 - 0.0; sky.rotation.y = 2.2;
-    scene.add(sky); this.sky = sky;
-
-    // 탁자 (원형 원목, 2인용 크기로 축소)
-    const tScale = 0.76;
-    table.scale.setScalar(tScale);
-    this.tableTop = 1.00371 * tScale;
-    table.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    scene.add(table);
+    this.rigSrc = rigSrc;
+    this.tableTop = TABLE_TOP;
 
     // 체스판 + 기물 원본
     this.boardGroup = new THREE.Group();
@@ -122,66 +104,19 @@ export class View3D {
       glow: new THREE.PlaneGeometry(S * 1.6, S * 1.6).rotateX(-Math.PI / 2),
     };
 
-    // 체스 시계: 내 오른쪽(-x) 탁자 위, 앞면은 판 쪽(+x)을 향하되 나를 향해 조금 돌림
+    // 체스 시계: 내 오른쪽(-x) 탁자 위, 앞면은 판 쪽(+x)을 향하되 나를 향해 조금 돌림 (시계가 있는 배경에서만)
     this.clock = new Clock3D();
     this.clock.group.position.set(-0.445, this.tableTop, 0.05);
     this.clock.group.rotation.y = 0.55; // 숫자판(+x)이 내 쪽으로 비스듬히
     scene.add(this.clock.group);
     this.clockVisible = true;
 
-    // 상대 의자와 캐릭터
-    chair.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    chair.position.set(0, 0, 0.72); chair.rotation.y = Math.PI; // 등받이가 뒤(+z)로
-    scene.add(chair);
+    // 상대 캐릭터 (의자·탁자는 배경마다 다름)
     this.rig = new OpponentRig(rigScene, { color: '#5a8fd8' });
     scene.add(this.rig.root);
     const bb = new THREE.Box3().setFromObject(boardMesh);
     this.boardHalf = Math.max(Math.abs(bb.min.x), bb.max.x, Math.abs(bb.min.z), bb.max.z);
     this.rig.sitAt(new THREE.Vector3(0, 0.56, 0.66), { top: this.tableTop, radius: 0.53, board: this.boardHalf });
-
-    // 찻잔·주전자 (김이 오름)
-    this.steamSources = [];
-    const pickTea = (name) => { let f = null; tea.traverse((o) => { if (!f && o.name === name) f = o; }); return f; };
-    const addTea = (name, x, z, ry = 0) => {
-      const o = pickTea(name); if (!o) return null;
-      const c = o.clone(true); c.position.set(x, this.tableTop, z); c.rotation.set(0, ry, 0); c.scale.copy(o.getWorldScale(new THREE.Vector3()));
-      c.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-      scene.add(c); return c;
-    };
-    addTea('tea_set_01_saucer_circular_03', 0.31, -0.3); addTea('tea_set_01_cup_small_01', 0.31, -0.3, 0.6);
-    addTea('tea_set_01_saucer_circular_04', 0.16, 0.42); addTea('tea_set_01_cup_small_02', 0.16, 0.42, 2.4); // 상대 몸 앞 (쉬는 손 자리와 겹치지 않게)
-    this.steamSources.push(new THREE.Vector3(0.31, this.tableTop + 0.05, -0.3), new THREE.Vector3(0.16, this.tableTop + 0.05, 0.42));
-
-    // 펜던트 조명 (탁자 위)
-    lamp.position.set(0, 2.95, 0.05); lamp.traverse((o) => { if (o.isMesh) o.castShadow = false; });
-    scene.add(lamp);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffe2a8, toneMapped: false }));
-    bulb.position.set(0, 2.95 - 1.31, 0.05); scene.add(bulb);
-    const spot = this.spot = new THREE.SpotLight(0xffd9a0, 16, 6, 0.95, 0.65, 1.6);
-    spot.position.set(0, 1.62, 0.05); spot.target.position.set(0, this.tableTop, 0);
-    spot.castShadow = !!this.quality.shadows;
-    if (spot.castShadow) { spot.shadow.mapSize.set(this.quality.shadowSize, this.quality.shadowSize); spot.shadow.bias = -0.0004; spot.shadow.normalBias = 0.01; spot.shadow.radius = 4; spot.shadow.camera.near = 0.3; spot.shadow.camera.far = 3; }
-    scene.add(spot, spot.target);
-    const fill = new THREE.PointLight(0xffc98a, 1.2, 4, 2); fill.position.set(0.9, 1.6, -0.9); scene.add(fill);
-
-    // 바닥 그림자 받이 (탁자·의자 그림자를 카페 바닥에)
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(6, 6).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.35 }));
-    floor.receiveShadow = true; floor.position.y = 0.001; scene.add(floor);
-    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: radialTex('rgba(30,18,8,0.55)'), transparent: true, depthWrite: false }));
-    blob.position.y = 0.002; scene.add(blob);
-
-    // 소품: 화분, 칠판 메뉴판, 책장과 책
-    plant.position.set(-1.05, 0, 0.85); plant.rotation.y = 0.8; scene.add(plant);
-    board.position.set(1.25, 0, 1.25); board.rotation.y = -0.6; scene.add(board);
-    shelf.position.set(-1.7, 0, 1.9); shelf.rotation.y = 0.5; scene.add(shelf);
-    books.position.set(-1.7, 0.0, 1.9); books.rotation.y = 0.5; books.scale.setScalar(1);
-    const sb = new THREE.Box3().setFromObject(shelf);
-    books.position.y = sb.min.y + (sb.max.y - sb.min.y) * 0.52; scene.add(books);
-    for (const o of [plant, board, shelf, books]) o.traverse((m) => { if (m.isMesh) { m.castShadow = !!this.quality.shadows; m.receiveShadow = true; } });
-
-    // 김(증기)·먼지 입자
-    this.steam = makeSteam(scene, this.steamSources, Math.round(36 * this.quality.particles));
-    this.dust = makeDust(scene, Math.round(120 * this.quality.particles));
 
     // 카메라: 자리에 앉은 눈높이에서 판을 내려다봄
     // 판 전체와 맞은편 상대의 얼굴까지 한 화면에 들어오게
@@ -189,6 +124,9 @@ export class View3D {
     this.camHome = { yaw: 0, pitch: 0.3, dist: 1.0 };
     this.cam = { ...this.camHome };
     this.camGoal = { ...this.camHome };
+
+    // 배경 (사진 없이 3D로 지은 공간)
+    await this.setScene(sceneId, onProgress);
 
     this.applyBoardRotation();
     this.bindInput();
@@ -200,7 +138,30 @@ export class View3D {
   }
 
   setOpponentColor(c) { if (this.rig) this.rig.setColor(c); }
-  setClockVisible(v) { this.clockVisible = v; if (this.clock) this.clock.group.visible = v; }
+  // 시간 제한이 있는 대국 + 시계가 놓이는 배경일 때만 실물 시계를 보임
+  setClockVisible(v) { this.clockWanted = v; this.clockVisible = v && !!(this.sceneDef && this.sceneDef.clock); if (this.clock) this.clock.group.visible = this.clockVisible; }
+
+  // 배경 바꾸기: 이전 배경을 치우고 새 배경을 지음
+  async setScene(id, onProgress = () => {}) {
+    const def = SCENES.find((x) => x.id === id && x.view3d) || SCENES[0];
+    if (this.sceneDef && this.sceneDef.id === def.id && this.kit) return;
+    const mod = await import(`./scenes/${def.id}.js`);
+    const kit = new Kit(this, onProgress);
+    const built = await mod.build(kit, { THREE, view: this, top: this.tableTop });
+    // 이전 배경 치우기
+    if (this.kit) { this.scene.remove(this.kit.root); this.kit.dispose(); }
+    this.kit = kit; this.sceneDef = def; this.sceneBuilt = built || {};
+    this.scene.add(kit.root);
+    this.scene.environment = kit.envMap || null;
+    this.scene.environmentIntensity = kit.envIntensity ?? 0.5;
+    this.scene.background = built && built.background !== undefined ? built.background : null;
+    this.scene.fog = (built && built.fog) || null;
+    this.renderer.toneMappingExposure = (built && built.exposure) || 1.0;
+    this.camera.far = (built && built.far) || 80; this.camera.updateProjectionMatrix();
+    if (built && built.rigColorHint) this.rig.mesh.material.envMapIntensity = built.rigColorHint;
+    this.setClockVisible(this.clockWanted !== undefined ? this.clockWanted : true);
+    this.envT = 0;
+  }
 
   setActive(on) {
     this.active = on;
@@ -569,7 +530,7 @@ export class View3D {
       this.clock.update(dt);
     }
     this.rig.update(dt, { thinking: !!this.opts.isThinking?.() });
-    this.steam?.update(dt); this.dust?.update(dt);
+    if (this.kit) { this.envT += dt; for (const fn of this.kit.updaters) fn(dt, this.envT, this.camera); }
     this.renderer.render(this.scene, this.camera);
   }
 }
@@ -595,48 +556,4 @@ function makeArrow(a, b, mat) {
   const m = new THREE.Mesh(geo, mat); m.position.copy(a);
   m.rotation.y = Math.atan2(-dir.z, dir.x);
   m.renderOrder = 3; return m;
-}
-
-// 찻잔에서 오르는 김
-function makeSteam(scene, sources, n) {
-  if (!n) return null;
-  const tex = radialTex('rgba(255,255,255,0.55)');
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.0 });
-  const parts = [];
-  for (let i = 0; i < n; i++) {
-    const s = new THREE.Sprite(mat.clone()); scene.add(s);
-    parts.push({ s, src: sources[i % sources.length], life: Math.random() * 2.6, max: 2.6, dx: (Math.random() - 0.5) * 0.02, dz: (Math.random() - 0.5) * 0.02 });
-  }
-  return {
-    update(dt) {
-      for (const p of parts) {
-        p.life += dt; if (p.life > p.max) { p.life = 0; p.dx = (Math.random() - 0.5) * 0.02; p.dz = (Math.random() - 0.5) * 0.02; }
-        const k = p.life / p.max;
-        p.s.position.set(p.src.x + p.dx * k * 3 + Math.sin(p.life * 2 + p.dz * 100) * 0.008, p.src.y + k * 0.22, p.src.z + p.dz * k * 3);
-        const sz = 0.025 + k * 0.07; p.s.scale.set(sz, sz, sz);
-        p.s.material.opacity = Math.sin(Math.PI * k) * 0.16;
-      }
-    },
-  };
-}
-
-// 조명 아래 떠다니는 먼지
-function makeDust(scene, n) {
-  if (!n) return null;
-  const g = new THREE.BufferGeometry(); const pos = new Float32Array(n * 3); const seed = [];
-  for (let i = 0; i < n; i++) { seed.push([Math.random() * 1.2 - 0.6, 0.8 + Math.random() * 0.9, Math.random() * 1.2 - 0.6, Math.random() * 10]); }
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const m = new THREE.PointsMaterial({ size: 0.004, color: 0xffe6b8, transparent: true, opacity: 0.55, depthWrite: false, sizeAttenuation: true });
-  const pts = new THREE.Points(g, m); scene.add(pts);
-  let t = 0;
-  return {
-    update(dt) {
-      t += dt;
-      for (let i = 0; i < n; i++) {
-        const [x, y, z, ph] = seed[i];
-        pos[i * 3] = x + Math.sin(t * 0.13 + ph) * 0.06; pos[i * 3 + 1] = y + Math.sin(t * 0.09 + ph * 2) * 0.05; pos[i * 3 + 2] = z + Math.cos(t * 0.11 + ph) * 0.06;
-      }
-      g.attributes.position.needsUpdate = true;
-    },
-  };
 }

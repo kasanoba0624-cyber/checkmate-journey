@@ -9,7 +9,7 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 const deg = THREE.MathUtils.degToRad;
 
 // bone 이 child 쪽을 가리키는 방향을 월드 방향 dir 로 돌림
-function aim(bone, child, dir) {
+export function aim(bone, child, dir) {
   bone.updateWorldMatrix(true, false);
   child.updateWorldMatrix(false, false);
   bone.getWorldPosition(_a); child.getWorldPosition(_b);

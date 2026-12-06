@@ -76,6 +76,7 @@
       <span class="conn-state">연결 중…</span>
     </header>
     <div class="ol-body">
+      <div class="ol-scene"><div class="setup-label">내 배경 <small>(나에게만 보여요 · 상대는 자기 배경을 봅니다)</small></div><div class="scene-pick row" id="pick-scene-online"></div></div>
       <div id="ol-quick" class="ol-pane">
         <div class="ol-desc">같은 시간 설정을 고른 비슷한 레이팅의 상대와 바로 둡니다. 결과는 해당 모드 레이팅에 반영됩니다.</div>
         <div class="qm-modes" id="ol-modes"></div>
@@ -167,6 +168,10 @@
           <div class="setup-label">봇 생각 연출</div>
           <div class="chips" id="chips-think"></div>
         </div>
+        <div class="setup-group">
+          <div class="setup-label">배경</div>
+          <div class="scene-pick" id="pick-scene-bot"></div>
+        </div>
         <button class="primary-btn" id="btn-start">대국 시작</button>
       </aside>
     </div>
@@ -175,16 +180,19 @@
   <!-- 대국 화면 -->
   <section id="scr-game" class="screen">
     <div id="view3d"></div>
+    <canvas id="train-bg"></canvas>
     <div class="net-banner" id="net-banner" hidden></div>
     <div class="loading3d" id="loading3d" hidden><div class="ld-title">커피숍을 준비하는 중…</div><div class="ld-bar"><i id="ld-fill"></i></div><div class="ld-pct" id="ld-pct">0%</div></div>
     <div class="game-layout">
       <div class="board-col">
+        <div class="phone-status"><span>9:41</span><span class="ps-app">체스</span><span>LTE ▂▄▆ 87%</span></div>
         <div class="player-bar" id="bar-top"></div>
         <div class="board-wrap">
           <div id="board"></div>
           <div class="banner" id="banner" hidden></div>
         </div>
         <div class="player-bar" id="bar-bottom"></div>
+        <div class="phone-moves" id="phone-moves"></div>
       </div>
       <aside class="side-col">
         <div class="side-head">
