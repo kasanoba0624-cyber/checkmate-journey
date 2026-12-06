@@ -3,12 +3,14 @@
 //   GET /            게임 페이지
 //   GET /healthz     상태 확인 (저장소 종류 포함)
 //   /api/...         계정: 닉네임 등록, 내 정보, 이어하기 코드, 프로필 (server/accounts.js)
+//   /socket.io       온라인 대전: 퀵 매치, 룸, 대국 중계, 서버 기준 시계 (server/online.js)
 //   GET /vendor/...  chess.js (규칙 판정)
 //   GET /engine/...  Stockfish 19 경량 단일 스레드판 (브라우저 Web Worker)
 const path = require('path');
 const express = require('express');
 const { createStore } = require('./server/store');
 const { accountsRouter } = require('./server/accounts');
+const { attachOnline } = require('./server/online');
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
@@ -36,6 +38,11 @@ const ENGINE_FILES = new Set(['stockfish-19-lite-single.js', 'stockfish-19-lite-
 app.get('/healthz', (req, res) => res.type('text/plain').send(`ok ${store.kind}${fsCheck ? ' ' + fsCheck : ''}${storeNote ? ' (' + storeNote + ')' : ''}`));
 app.get('/api/status', (req, res) => res.json({ storage: store.kind, persistent: store.kind === 'firestore' && fsCheck !== '' && !fsCheck.startsWith('연결 실패'), check: fsCheck || undefined, note: storeNote || undefined }));
 app.use('/api', accountsRouter(store));
+
+app.get('/vendor/socket.io.esm.js', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.type('application/javascript').sendFile(nm('socket.io-client', 'dist', 'socket.io.esm.min.js'));
+});
 
 app.get('/vendor/chess.js', (req, res) => {
   res.set('Cache-Control', 'public, max-age=86400');
@@ -65,4 +72,6 @@ app.use(express.static(path.join(__dirname, 'public'), {
 
 app.use((req, res) => res.status(404).type('text/plain; charset=utf-8').send('찾을 수 없어요'));
 
-app.listen(PORT, () => console.log(`체크메이트 저니 서버 :${PORT}`));
+const server = app.listen(PORT, () => console.log(`체크메이트 저니 서버 :${PORT}`));
+const online = attachOnline(server, store);   // 온라인 대전 (Socket.IO)
+app.locals.online = online;

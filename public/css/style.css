@@ -365,3 +365,80 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   .lv-label { font-size: 13px; word-break: keep-all; }
   .field-label { margin-top: 2px; }
 }
+
+/* ---------- 4단계: 온라인 ---------- */
+#scr-online, #scr-room { flex-direction: column; }
+.ol-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 11px; background: rgba(0, 0, 0, .25); border: 1px solid var(--line); }
+.ol-tab { padding: 7px 14px; border-radius: 8px; border: none; background: none; color: var(--muted); font-size: 14px; font-weight: 600; }
+.ol-tab.sel { background: var(--accent); color: #241a10; }
+.conn-state { margin-left: auto; font-size: 12px; color: var(--muted); }
+.conn-state.ok { color: var(--good); }
+.ol-body { flex: 1; min-height: 0; overflow-y: auto; padding: 18px; }
+.ol-pane { width: min(900px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.ol-desc { font-size: 13.5px; color: var(--muted); }
+.qm-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.qm-col { padding: 14px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; transition: border-color .12s; }
+.qm-col.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.qm-head { display: flex; justify-content: space-between; align-items: baseline; }
+.qm-mode { font-size: 18px; font-weight: 800; }
+.qm-rating { font-size: 15px; color: var(--accent2); font-variant-numeric: tabular-nums; }
+.qm-times { display: flex; gap: 6px; flex-wrap: wrap; }
+.qm-chip { flex: 1; min-width: 56px; padding: 10px 6px; font-size: 15px; }
+.qm-go { align-self: center; min-width: 260px; }
+.rooms-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.room-list { display: flex; flex-direction: column; gap: 8px; }
+.room-empty { padding: 30px 10px; text-align: center; color: var(--muted); font-size: 14px; border: 1px dashed var(--line); border-radius: 14px; }
+.room-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); text-align: left; transition: border-color .12s; }
+.room-item:hover { border-color: rgba(226, 177, 91, .5); }
+.ri-main { flex: 1; min-width: 0; }
+.ri-name { font-weight: 700; font-size: 15.5px; display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ri-host { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.ri-r { color: var(--accent2); font-variant-numeric: tabular-nums; }
+.ri-side { display: flex; gap: 8px; align-items: center; flex: none; }
+.ri-tc { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.ri-rated { font-size: 12px; padding: 3px 8px; border-radius: 99px; }
+.ri-rated.rated { background: rgba(226, 177, 91, .18); color: var(--accent2); }
+.ri-rated.friendly { background: rgba(127, 196, 122, .15); color: var(--good); }
+.searching { position: absolute; inset: 0; background: rgba(10, 8, 6, .72); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 50; }
+.search-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 34px; border-radius: 22px; background: linear-gradient(170deg, #2e251f, #1d1814); border: 1px solid rgba(226, 177, 91, .25); min-width: 280px; }
+.search-knight { width: 64px; animation: knightBob 1.4s ease-in-out infinite; filter: drop-shadow(0 6px 18px rgba(226, 177, 91, .35)); }
+@keyframes knightBob { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-8px) rotate(4deg); } }
+.search-title { font-size: 17px; font-weight: 700; }
+.search-time { font-size: 34px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--accent2); }
+.search-sub { font-size: 13px; color: var(--muted); }
+.room-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 20px; }
+.rm-info { font-size: 14px; color: var(--muted); text-align: center; }
+.seats { display: flex; align-items: center; gap: 18px; }
+.seat { width: 210px; padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 170px; justify-content: center; }
+.seat.empty { border-style: dashed; }
+.seat .avatar { width: 64px; height: 64px; border-radius: 16px; font-size: 28px; }
+.seat-label { font-size: 12px; color: var(--muted); }
+.seat-name { font-weight: 800; font-size: 17px; }
+.seat-rating { font-size: 13px; color: var(--accent2); }
+.seat-wait { color: var(--muted); font-size: 14px; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
+.seat-vs { font-weight: 800; color: var(--muted); }
+.rm-countdown { font-size: 30px; font-weight: 800; color: var(--accent2); }
+.rm-hint { font-size: 13px; color: var(--muted); text-align: center; max-width: 420px; }
+.rc-times { display: flex; flex-direction: column; gap: 6px; }
+.rc-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rc-mode { width: 52px; font-size: 13px; color: var(--muted); }
+.text-input.small { font-size: 15px; padding: 10px 12px; }
+.end-rating.up { color: var(--good); } .end-rating.down { color: var(--bad); }
+.end-note { font-size: 12.5px; color: #e5a44a; text-align: center; }
+.act-btn.hot, .primary-btn.hot, .ghost-btn.hot { box-shadow: 0 0 0 2px var(--accent) inset; animation: pulse 1.2s ease-in-out infinite; }
+.net-banner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; padding: 9px 14px; border-radius: 12px; background: rgba(60, 22, 16, .92); border: 1px solid rgba(224, 104, 90, .5); font-size: 13.5px; max-width: calc(100vw - 30px); text-align: center; }
+@media (max-width: 700px), (max-height: 520px) {
+  .qm-modes { gap: 8px; }
+  .qm-col { padding: 10px; gap: 6px; }
+  .qm-chip { padding: 8px 4px; font-size: 14px; min-width: 0; }
+  .ol-body { padding: 10px 14px; }
+  .ol-pane { gap: 10px; }
+  .topbar { padding: 8px 12px; }
+  .seats { gap: 10px; }
+  .seat { width: 170px; min-height: 120px; padding: 10px; }
+  .room-body { gap: 10px; }
+}
+@media (max-width: 520px) { .qm-modes { grid-template-columns: 1fr; } .rooms-head { flex-direction: column; align-items: stretch; } }
+.toast.in-game { bottom: auto; top: 56px; }
+@media (max-height: 520px) { .toast.in-game { top: 42px; } }

@@ -5,7 +5,8 @@ import { Board2D } from './board2d.js';
 import { ChessClock, fmtClock } from './clock.js';
 import { BOTS, STYLE_NAMES, chooseBotMove, thinkTime, botAcceptsDraw, isEndgame } from './bots.js';
 import { sfx, unlockAudio, setSound, soundOn } from './sound.js';
-import { initAccount, myName, me, modeOf, ratingText, userAvatar, renderSettingsAccount, openProfile, __account } from './account.js';
+import { initAccount, myName, me, modeOf, ratingText, userAvatar, renderSettingsAccount, openProfile, updateProfile, __account } from './account.js';
+import { initOnline, connectOnline, openLobby, startQuick, net, setProfileUpdater, MODE_KO, inRoom, backToRoom } from './online.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -45,6 +46,7 @@ const setup = {
 // ---------------- 화면 전환 ----------------
 function show(id) {
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === 'scr-' + id));
+  if (id !== 'game') { $('#modal-end').hidden = true; $('#net-banner').hidden = true; }
   if (id === 'game') layout();
 }
 $$('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
@@ -54,6 +56,7 @@ function avatarEl(bot, cls = '') {
   const d = document.createElement('div');
   d.className = 'avatar ' + cls;
   if (!bot) return userAvatar(myName(), cls);
+  if (bot.online) return userAvatar(bot.name, cls);
   d.style.background = `linear-gradient(145deg, ${bot.color[0]}, ${bot.color[1]})`;
   d.textContent = bot.name[0];
   return d;
@@ -121,9 +124,26 @@ function warmEngine() {
 }
 
 // ---------------- 대국 ----------------
+// 온라인 불렛·블리츠는 상대 차례에 한 수를 미리 예약(프리무브)할 수 있음
+const premoveOK = () => !!(G && G.online && !G.over && (G.online.mode === 'bullet' || G.online.mode === 'blitz'));
+function canSelectSq(color) {
+  if (!G || G.over || G.viewPly !== null || G.promoting || color !== G.my) return false;
+  return G.game.turn() === G.my || premoveOK();
+}
+function premoveBoard() {
+  const f = G.game.fen().split(' ');
+  f[1] = G.my; f[3] = '-';
+  try { return new Chess(f.join(' ')); } catch { return null; }
+}
+function legalFromSq(sq) {
+  if (!G) return [];
+  let g = G.game;
+  if (g.turn() !== G.my) { if (!premoveOK()) return []; g = premoveBoard(); if (!g) return []; }
+  return g.moves({ square: sq, verbose: true }).map((m) => ({ to: m.to, ep: m.flags.includes('e') }));
+}
 const board = new Board2D($('#board'), {
-  canSelect: (color) => G && !G.over && G.viewPly === null && color === G.my && G.game.turn() === G.my && !G.promoting,
-  legalFrom: (sq) => (G ? G.game.moves({ square: sq, verbose: true }).map((m) => ({ to: m.to, ep: m.flags.includes('e') })) : []),
+  canSelect: canSelectSq,
+  legalFrom: legalFromSq,
   onMove: (from, to, dropped) => humanMove(from, to, dropped),
   onIllegal: () => sfx.illegal(),
 });
@@ -145,8 +165,8 @@ function load3d() {
   const ov = $('#loading3d'); ov.hidden = false;
   v3Loading = import('./view3d.js').then(async ({ View3D }) => {
     v3 = new View3D($('#view3d'), {
-      canSelect: (color) => G && !G.over && G.viewPly === null && color === G.my && G.game.turn() === G.my && !G.promoting,
-      legalFrom: (sq) => (G ? G.game.moves({ square: sq, verbose: true }).map((m) => ({ to: m.to, ep: m.flags.includes('e') })) : []),
+      canSelect: canSelectSq,
+      legalFrom: legalFromSq,
       onMove: (from, to, dropped) => humanMove(from, to, dropped),
       onIllegal: () => sfx.illegal(),
       isThinking: () => !!(G && G.thinking && !G.over),
@@ -233,7 +253,9 @@ function armFirstMove() {
 }
 
 function humanMove(from, to, dropped) {
-  if (!G || G.over || G.game.turn() !== G.my) return;
+  if (!G || G.over) return;
+  if (G.online && G.game.turn() !== G.my) { setPremove(from, to); return; }
+  if (G.game.turn() !== G.my) return;
   const piece = G.game.get(from);
   const promo = piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1');
   if (promo && !settings.autoQueen) {
@@ -249,14 +271,18 @@ function humanMove(from, to, dropped) {
   applyMove({ from, to, promotion: promo ? 'q' : undefined }, { dropped });
 }
 
-function applyMove(mv, { dropped = false } = {}) {
+function applyMove(mv, { dropped = false, remote = false } = {}) {
   const g = G.game;
   const mover = g.turn();
   G.snaps.push(G.clock.snapshot());
   let res;
   try { res = g.move(mv); } catch { G.snaps.pop(); sfx.illegal(); renderAll({ animate: null }); return null; }
   // 시계: 양쪽 모두 첫 수를 둔 뒤부터 흐름. 수를 두면 자동으로 눌림.
-  if (G.clock.timed) {
+  if (G.online) {
+    // 온라인은 서버 시계가 기준: 화면은 바로 눌린 것처럼 보이고, 곧 서버 값으로 맞춤
+    if (G.clock.running === mover) G.clock.press(mover, true);
+    G.firstMove[mover] = null;
+  } else if (G.clock.timed) {
     const n = g.history().length;
     if (n === 2) G.clock.start(g.turn());      // 흑의 첫 수가 끝나면 백 시계부터 흐름
     else if (n > 2) G.clock.press(mover, true); // 그 뒤로는 수를 두는 순간 자동으로 눌림
@@ -271,6 +297,10 @@ function applyMove(mv, { dropped = false } = {}) {
   if (res.flags.includes('q')) anim.push(['a' + r1, 'd' + r1]);
   renderAll({ animate: anim });
   playMoveSound(res);
+  if (G.online) {
+    if (mover === G.my && !remote) sendOnlineMove(res);
+    return res;   // 대국 끝 판정은 서버가 함
+  }
   if (checkGameEnd()) return res;
   armFirstMove();
   if (g.turn() !== G.my) scheduleBot();
@@ -335,7 +365,9 @@ function showEndModal() {
   $('#end-reason').textContent = o.reason;
   const ep = $('#end-players'); ep.innerHTML = '';
   const mk = (bot, label) => { const d = document.createElement('div'); d.className = 'ep'; d.appendChild(avatarEl(bot)); const s = document.createElement('span'); s.textContent = label; d.appendChild(s); return d; };
-  const meEl = mk(null, myName()), op = mk(G.bot, `${G.bot.name} (${G.bot.rating})`);
+  const meEl = mk(null, G.online ? `${myName()} (${ratingText(G.online.myInfo)})` : myName()), op = mk(G.bot, `${G.bot.name} (${G.bot.rating})`);
+  renderEndRating();
+  renderEndButtons();
   const vs = document.createElement('span'); vs.className = 'vs'; vs.textContent = o.result === '*' ? '—' : o.result.replace('1/2', '½').replace('1/2', '½');
   if (G.my === 'w') ep.append(meEl, vs, op); else ep.append(op, vs, meEl);
   $('#modal-end').hidden = false;
@@ -456,7 +488,7 @@ function renderBars() {
     const nm = document.createElement('div'); nm.className = 'pb-name';
     nm.textContent = bot ? bot.name : myName();
     // 내 레이팅: 이 시간 설정에 해당하는 모드(불렛·블리츠·래피드)의 값 (봇 대국은 레이팅에 반영 안 됨)
-    const myR = !bot && me() && modeOf(G.tc) ? ratingText(me().ratings[modeOf(G.tc)]) : '';
+    const myR = bot ? '' : G.online ? ratingText(G.online.myInfo) : me() && modeOf(G.tc) ? ratingText(me().ratings[modeOf(G.tc)]) : '';
     if (bot || myR) { const r = document.createElement('span'); r.className = 'pb-rating'; r.textContent = `(${bot ? bot.rating : myR})`; nm.appendChild(r); }
     if (bot && G.thinking && !G.over) { const th = document.createElement('span'); th.className = 'pb-think'; th.textContent = '생각 중…'; nm.appendChild(th); }
     info.appendChild(nm);
@@ -522,9 +554,14 @@ function renderStatus() {
 function renderButtons() {
   const live = G && !G.over;
   const myTurn = live && G.game.turn() === G.my && G.viewPly === null;
+  const on = !!(G && G.online);
+  $('#btn-undo').hidden = on; $('#btn-hint').hidden = on;   // 무르기·힌트는 봇 모드 전용
+  const dr = $('#btn-draw');
+  dr.textContent = on && G.online.draw === G.opp ? '무승부 수락' : on && G.online.draw === G.my ? '무승부 제안함' : '무승부 제안';
+  dr.classList.toggle('hot', on && G.online.draw === G.opp);
   $('#btn-undo').disabled = !live || G.game.history().length === 0 || !G.game.history({ verbose: true }).some((m) => m.color === G.my);
   $('#btn-hint').disabled = !myTurn;
-  $('#btn-draw').disabled = !live || G.game.history().length < 2;
+  $('#btn-draw').disabled = !live || G.game.history().length < 2 || (on && G.online.draw === G.my);
   $('#btn-resign').disabled = !live;
 }
 
@@ -556,7 +593,7 @@ window.addEventListener('keydown', (e) => {
 let lastTickSec = null;
 function loop() {
   if (G && !G.over) {
-    const flag = G.clock.check();
+    const flag = G.online ? null : G.clock.check();
     if (flag) {
       const other = flag === 'w' ? 'b' : 'w';
       if (canMate(other)) endGame(other, flag === G.my ? '시간 초과' : `${G.bot.name} 시간 초과`);
@@ -571,7 +608,7 @@ function loop() {
       if (turn === G.my) {
         banner.hidden = false;
         banner.textContent = `첫 수를 두세요 · ${Math.max(0, Math.ceil(left / 1000))}초`;
-        if (left <= 0) endGame(null, '첫 수를 30초 안에 두지 않아 대국이 취소되었습니다', { aborted: true });
+        if (left <= 0 && !G.online) endGame(null, '첫 수를 30초 안에 두지 않아 대국이 취소되었습니다', { aborted: true });
       } else banner.hidden = true;
     } else banner.hidden = true;
     // 10초 미만 초 소리 (내 시계)
@@ -581,6 +618,7 @@ function loop() {
     }
     updateClocks();
   }
+  if (G && G.online) renderNetBanner();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
@@ -602,6 +640,8 @@ function toast(text, buttons = []) {
   t.innerHTML = '';
   const s = document.createElement('span'); s.textContent = text; t.appendChild(s);
   for (const b of buttons) { const el = document.createElement('button'); el.textContent = b.label; el.onclick = () => { t.hidden = true; b.fn(); }; t.appendChild(el); }
+  // 대국 중에는 아래쪽 내 시계를 가리지 않게 판 위쪽에 띄움
+  t.classList.toggle('in-game', $('#scr-game').classList.contains('active'));
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, buttons.length ? 9000 : 2600);
@@ -644,6 +684,12 @@ $('#btn-flip2').addEventListener('click', flip);
 
 $('#btn-draw').addEventListener('click', async () => {
   if (!G || G.over) return;
+  if (G.online) {
+    const r = await net.draw(G.online.id);
+    if (r.error) toast(r.message || '무승부를 제안하지 못했어요');
+    else if (!r.accepted) { toast('무승부를 제안했습니다'); G.online.draw = G.my; renderButtons(); }
+    return;
+  }
   const ev = G.evals.length ? G.evals[G.evals.length - 1] : 0;
   if (botAcceptsDraw(G.game, ev)) { toast(`${G.bot.name}이(가) 무승부를 받아들였습니다`); endGame(null, '무승부 합의'); }
   else toast(`${G.bot.name}이(가) 무승부를 거절했습니다`);
@@ -651,23 +697,31 @@ $('#btn-draw').addEventListener('click', async () => {
 
 $('#btn-resign').addEventListener('click', async () => {
   if (!G || G.over) return;
-  if (await confirmBox('정말 기권할까요?')) endGame(G.opp, '기권');
+  if (!(await confirmBox('정말 기권할까요?'))) return;
+  if (G.online) { if (!G.over) net.resign(G.online.id); return; }
+  endGame(G.opp, '기권');
 });
 
 $('#btn-leave').addEventListener('click', async () => {
+  if (G && G.online) return leaveOnline();
   if (G && !G.over && G.game.history().length > 0) { if (!(await confirmBox('대국을 그만두고 나갈까요? (기권 처리)'))) return; endGame(G.opp, '기권'); $('#modal-end').hidden = true; }
   token++; engine.stop();
   renderBotGrid(); renderSetup(); show('bots');
 });
 
-const rematch = () => newGame({ swapColor: true });
-const newBot = () => { $('#modal-end').hidden = true; renderBotGrid(); renderSetup(); show('bots'); };
+const rematch = () => (G && G.online ? onlineRematch() : newGame({ swapColor: true }));
+const newBot = () => {
+  if (G && G.online) return onlineNewOpponent();
+  $('#modal-end').hidden = true; renderBotGrid(); renderSetup(); show('bots');
+};
 function openPgn() {
   const g = G.game;
   const tc = G.tc.base ? `${G.tc.base * 60}+${G.tc.inc}` : '-';
   const d = G.startedAt;
-  const headers = { Event: '체크메이트 저니 봇 매칭', Site: location.host, Date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
-    White: G.my === 'w' ? myName() : `${G.bot.name} (봇 ${G.bot.rating})`, Black: G.my === 'b' ? myName() : `${G.bot.name} (봇 ${G.bot.rating})`, Result: G.over ? G.over.result : '*', TimeControl: tc };
+  const oppName = G.online ? G.bot.name : `${G.bot.name} (봇 ${G.bot.rating})`;
+  const event = G.online ? `체크메이트 저니 온라인 (${G.online.kind === 'quick' ? '퀵 매치' : '룸'} · ${MODE_KO[G.online.mode]}${G.online.rated ? '' : ' · 친선'})` : '체크메이트 저니 봇 매칭';
+  const headers = { Event: event, Site: location.host, Date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
+    White: G.my === 'w' ? myName() : oppName, Black: G.my === 'b' ? myName() : oppName, Result: G.over ? G.over.result : '*', TimeControl: tc };
   if (G.over) headers.Termination = G.over.reason;
   const pgnGame = new Chess(G.startFen);
   for (const [k, v] of Object.entries(headers)) pgnGame.setHeader(k, v);
@@ -733,8 +787,281 @@ window.__cj = {
   load(fen) { token++; engine.stop(); G.game.load(fen); G.startFen = fen; G.snaps = []; G.over = null; G.viewPly = null; G.firstMove = { w: null, b: null }; $('#modal-end').hidden = true; $('#actions-live').hidden = false; $('#actions-over').hidden = true; renderAll({ animate: null }); },
   move: (mv) => applyMove(mv),
   stopBot() { token++; engine.stop(); if (G) G.thinking = false; if (v3 && v3.ready) v3.cancelOpponent(); },
-  renderAll, newGame, account: __account, openProfile,
+  renderAll, newGame, account: __account, openProfile, net,
 };
 
-// 계정 확인 후 홈으로 (처음이면 닉네임·실력 고르는 화면)
-initAccount({ show, toast, confirm: confirmBox, onReady: () => show('home') });
+
+// ================= 온라인 대국 =================
+// 서버가 수·시계·끝 판정을 맡고, 화면은 서버가 보내는 값을 따른다.
+function hex(h, s, l) {
+  s /= 100; l /= 100;
+  const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+  const f = (n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))))).toString(16).padStart(2, '0');
+  return '#' + f(0) + f(8) + f(4);
+}
+function nickColors(name) { let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0; h %= 360; return [hex(h, 55, 68), hex((h + 25) % 360, 45, 36)]; }
+
+function overText(o) {
+  const opp = G.bot.name, mine = o.by === G.my;
+  const t = {
+    timeout: mine ? '시간 초과' : `${opp} 시간 초과`, resign: mine ? '기권' : `${opp} 기권`,
+    abandon: mine ? '접속이 끊겨 60초 안에 돌아오지 못함' : `${opp} 접속 끊김 (60초 안에 돌아오지 않음)`,
+    abort_left: mine ? '첫 수 전에 나가 대국이 취소되었습니다' : `${opp}이(가) 첫 수 전에 나가 대국이 취소되었습니다`,
+    abort_disc: mine ? '첫 수 전에 접속이 끊겨 대국이 취소되었습니다' : `${opp}의 접속이 첫 수 전에 끊겨 대국이 취소되었습니다`,
+    abort_first: mine ? '첫 수를 30초 안에 두지 않아 대국이 취소되었습니다' : `${opp}이(가) 첫 수를 30초 안에 두지 않아 대국이 취소되었습니다`,
+  }[o.code];
+  return t || o.reason;
+}
+function setOnlineClock(c) {
+  const k = G.clock;
+  k.ms.w = c.w; k.ms.b = c.b; k.flagged = null;
+  k.running = c.running || null; k.stamp = performance.now();
+  const now = performance.now();
+  for (const col of ['w', 'b']) G.firstMove[col] = c.first && c.first[col] != null ? now + c.first[col] : null;
+}
+
+function buildOnline(s, { fresh = false } = {}) {
+  token++; engine.stop();
+  if (v3 && v3.ready) v3.cancelOpponent();
+  const my = s.my, opp = my === 'w' ? 'b' : 'w';
+  const op = my === 'w' ? s.black : s.white, mine = my === 'w' ? s.white : s.black;
+  const keepView = G && G.online && G.online.id === s.id ? V.orientation : my;
+  G = {
+    online: { id: s.id, kind: s.kind, mode: s.mode, tc: s.tc, rated: s.rated, roomId: s.roomId, draw: s.draw, rematch: s.rematch || [],
+      oppLeft: (s.left || []).includes(opp), oppDisc: s.oppDisc != null ? performance.now() + s.oppDisc : null, myInfo: mine, ratings: null, note: null },
+    bot: { name: op.nick, rating: ratingText(op), color: nickColors(op.nick), online: true },
+    tc: { id: s.tc, base: s.base / 60000, inc: s.inc / 1000 }, my, opp,
+    game: new Chess(), startFen: new Chess().fen(), clock: new ChessClock(s.base, s.inc),
+    snaps: [], over: null, viewPly: null, firstMove: { w: null, b: null }, evals: [], startedAt: new Date(), premove: null,
+    hintUsed: 0, undoUsed: 0,
+  };
+  for (const u of s.moves) G.game.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+  setOnlineClock(s.clock);
+  $('#modal-end').hidden = true;
+  V.setHint(null); V.select(null);
+  V.setOrientation(keepView);
+  if (v3) { v3.setOpponentColor(G.bot.color[1]); v3.setClockVisible(true); }
+  $('#board').classList.toggle('nocoords', !settings.coords);
+  show('game');
+  applyViewMode();
+  if (s.over) setOnlineOver(s.over, { quiet: true });
+  else { $('#actions-live').hidden = false; $('#actions-over').hidden = true; }
+  renderAll({ animate: null });
+  if (fresh) sfx.start();
+}
+
+function setOnlineOver(o, { quiet = false } = {}) {
+  G.clock.pause();
+  G.firstMove = { w: null, b: null };
+  G.premove = null; V.setHint(null);
+  G.over = { winner: o.winner, reason: overText(o), result: o.result, aborted: o.aborted, code: o.code };
+  G.online.rated = o.rated;
+  if (o.ratings) G.online.ratings = o.ratings;
+  if (o.note) G.online.note = o.note;
+  G.online.draw = null; G.online.oppDisc = null;
+  V.select(null);
+  renderAll({ animate: null });
+  $('#actions-live').hidden = true; $('#actions-over').hidden = false;
+  if (!quiet) sfx.end(o.aborted ? null : o.winner ? o.winner === G.my : null);
+  setTimeout(() => showEndModal(), quiet ? 0 : 450);
+}
+
+function renderEndRating() {
+  const el = $('#end-rating'), note = $('#end-note');
+  note.hidden = true;
+  if (!G.online) { el.textContent = '레이팅 변화 없음 · 봇 매칭'; el.className = 'end-rating'; return; }
+  const o = G.over, on = G.online;
+  el.className = 'end-rating';
+  if (o.aborted) el.textContent = '대국 취소 · 레이팅 변화 없음';
+  else if (!on.rated) el.textContent = on.note ? '레이팅 변화 없음' : '친선 대국 · 레이팅 변화 없음';
+  else if (!on.ratings) el.textContent = '레이팅 계산 중…';
+  else {
+    const r = on.ratings[G.my];
+    el.textContent = `${MODE_KO[on.mode]} 레이팅 ${r.before} → ${r.after}${r.provisional ? '?' : ''} (${r.delta >= 0 ? '+' : ''}${r.delta})`;
+    el.classList.add(r.delta > 0 ? 'up' : r.delta < 0 ? 'down' : 'same');
+  }
+  if (on.note) { note.textContent = on.note; note.hidden = false; }
+}
+function renderEndButtons() {
+  const on = G && G.online;
+  const rm = [$('#btn-rematch'), $('#btn-rematch2')], nb = [$('#btn-newbot'), $('#btn-newbot2')];
+  if (!on) { rm.forEach((b) => { b.textContent = '재대국'; b.disabled = false; b.classList.remove('hot'); }); nb.forEach((b) => { b.textContent = '새 상대'; }); return; }
+  const mine = on.rematch.includes(G.my), theirs = on.rematch.includes(G.opp);
+  rm.forEach((b) => {
+    b.disabled = on.oppLeft;
+    b.textContent = on.oppLeft ? '상대가 나감' : mine ? '재대국 요청함 (취소)' : theirs ? '재대국 수락' : '재대국';
+    b.classList.toggle('hot', theirs && !mine && !on.oppLeft);
+  });
+  const room = on.kind === 'room', host = room && inRoom() && inRoom().youAreHost;
+  nb.forEach((b) => { b.textContent = !room ? '새 상대' : host ? '방으로' : '방 나가기'; });
+}
+
+async function sendOnlineMove(res) {
+  const id = G.online.id, ply = G.game.history().length - 1;
+  const r = await net.move(id, res.lan, ply);
+  if (!r.error || !G || !G.online || G.online.id !== id) return;
+  if (r.error === 'flag') return;   // 시간패는 곧 game:end로 옴
+  const st = r.state || (await net.hello()).game;
+  if (st && st.id === id) buildOnline(st);
+  toast('수를 서버에 보내지 못해 대국 상태를 서버와 다시 맞췄습니다');
+}
+
+// 프리무브
+function setPremove(from, to) {
+  if (!premoveOK()) return;
+  G.premove = { from, to };
+  V.select(null);
+  V.setHint(from, to);
+  sfx.move();
+}
+function cancelPremove() { if (G && G.premove) { G.premove = null; V.setHint(null); renderAll({ animate: null }); } }
+function tryPremove() {
+  if (!G || !G.premove || G.over || G.game.turn() !== G.my) return;
+  const p = G.premove; G.premove = null; V.setHint(null);
+  const ok = G.game.moves({ square: p.from, verbose: true }).find((m) => m.to === p.to);
+  if (!ok) { renderAll({ animate: null }); return; }
+  const piece = G.game.get(p.from);
+  const promo = piece && piece.type === 'p' && (p.to[1] === '8' || p.to[1] === '1');
+  applyMove({ from: p.from, to: p.to, promotion: promo ? 'q' : undefined });
+}
+$('#board').addEventListener('contextmenu', (e) => { if (G && G.premove) { e.preventDefault(); cancelPremove(); } });
+$('#view3d').addEventListener('contextmenu', (e) => { if (G && G.premove) { e.preventDefault(); cancelPremove(); } });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') cancelPremove(); });
+
+// 상대 접속 끊김·내 연결 끊김 안내
+function renderNetBanner() {
+  const b = $('#net-banner');
+  if (!$('#scr-game').classList.contains('active') || G.over) { b.hidden = true; return; }
+  let t = '';
+  if (!net.connected) t = '서버 연결이 끊겼어요 · 다시 연결하는 중… (60초 안에 돌아오면 대국이 이어집니다)';
+  else if (G.online.oppDisc) t = `${G.bot.name} 접속 끊김 · ${Math.max(0, Math.ceil((G.online.oppDisc - performance.now()) / 1000))}초 안에 돌아오지 않으면 승리`;
+  b.hidden = !t;
+  if (t && b.textContent !== t) b.textContent = t;
+}
+
+const onlineHandlers = {
+  isLive: () => !!(G && G.online && !G.over),
+  start(s) { buildOnline(s, { fresh: true }); },
+  sync(s) {
+    // 다시 연결됐을 때: 진행 중이면 대국 화면으로, 이미 보고 있는 대국이면 서버 상태로 맞춤
+    if (G && G.online && G.online.id === s.id && !s.over && G.game.history().length === s.moves.length) { setOnlineClock(s.clock); G.online.oppDisc = s.oppDisc != null ? performance.now() + s.oppDisc : null; return; }
+    if (s.over && !(G && G.online && G.online.id === s.id)) return;   // 끝난 대국은 보던 중이 아니면 다시 열지 않음
+    buildOnline(s);
+  },
+  move(d) {
+    if (!G || !G.online || d.id !== G.online.id) return;
+    const n = G.game.history().length;
+    G.online.draw = d.draw;
+    if (d.ply <= n) { setOnlineClock(d.clock); renderButtons(); return; }   // 내가 둔 수가 서버에서 확인됨
+    if (d.ply !== n + 1) { net.hello().then((h) => h.game && buildOnline(h.game)); return; }
+    const u = d.uci;
+    const res = applyMove({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }, { remote: true });
+    if (!res) { net.hello().then((h) => h.game && buildOnline(h.game)); return; }
+    setOnlineClock(d.clock);
+    // 3D: 상대 손이 놓인 자리로 갔다가 시계를 누르는 모양만 (시간에는 영향 없음)
+    if (use3d()) v3.opponentReach(u.slice(2, 4), u.slice(2, 4)).then(() => v3.opponentFinish(true)).catch(() => {});
+    tryPremove();
+  },
+  end(d) {
+    if (!G || !G.online || d.id !== G.online.id) return;
+    if (d.clock) setOnlineClock(d.clock);
+    setOnlineOver(d.over);
+  },
+  ratings(d) {
+    if (!G || !G.online || d.id !== G.online.id) return;
+    if (d.ratings) G.online.ratings = d.ratings;
+    else { G.online.rated = false; G.online.note = d.note || null; }
+    if (G.over) renderEndRating();
+  },
+  drawOffered(d) {
+    if (!G || !G.online || d.id !== G.online.id || G.over) return;
+    G.online.draw = d.by;
+    renderButtons();
+    if (d.by === G.opp) toast(`${G.bot.name}이(가) 무승부를 제안했습니다`, [
+      { label: '수락', fn: () => { if (G && G.online && !G.over) net.draw(G.online.id); } },
+      { label: '거절', fn: () => { if (G && G.online && !G.over) { net.declineDraw(G.online.id); G.online.draw = null; renderButtons(); } } },
+    ]);
+  },
+  drawDeclined(d) {
+    if (!G || !G.online || d.id !== G.online.id) return;
+    G.online.draw = null; renderButtons();
+    if (d.by === G.opp) toast(`${G.bot.name}이(가) 무승부를 거절했습니다`);
+  },
+  rematchOffered(d) {
+    if (!G || !G.online || d.id !== G.online.id) return;
+    if (!G.online.rematch.includes(d.by)) G.online.rematch.push(d.by);
+    renderEndButtons();
+    if (d.by === G.opp) toast(`${G.bot.name}이(가) 재대국을 원합니다`);
+  },
+  rematchCancelled(d) {
+    if (!G || !G.online || d.id !== G.online.id) return;
+    G.online.rematch = G.online.rematch.filter((c) => c !== d.by);
+    renderEndButtons();
+  },
+  oppLeft(d) {
+    if (!G || !G.online || d.id !== G.online.id) return;
+    G.online.oppLeft = true; G.online.rematch = [];
+    renderEndButtons();
+    if ($('#scr-game').classList.contains('active')) toast(`${G.bot.name}이(가) 나갔습니다`);
+  },
+  oppDisc(d) { if (G && G.online && d.id === G.online.id && !G.over) G.online.oppDisc = performance.now() + d.left; },
+  oppBack(d) { if (G && G.online && d.id === G.online.id) { G.online.oppDisc = null; toast(`${G.bot.name}이(가) 다시 접속했습니다`); } },
+  roomClosed() { if (G && G.online && G.online.kind === 'room') { G.online.oppLeft = true; renderEndButtons(); } },
+};
+
+async function onlineRematch() {
+  const on = G.online;
+  if (!G.over || on.oppLeft) return;
+  if (on.rematch.includes(G.my)) { await net.cancelRematch(on.id); on.rematch = on.rematch.filter((c) => c !== G.my); }
+  else {
+    const r = await net.rematch(on.id);
+    if (r.error) { toast(r.message || '재대국을 요청하지 못했어요'); return; }
+    if (r.waiting) { on.rematch.push(G.my); toast('재대국을 요청했습니다. 상대가 수락하면 색을 바꿔 시작합니다'); }
+  }
+  renderEndButtons();
+}
+async function onlineNewOpponent() {
+  const on = G.online;
+  $('#modal-end').hidden = true;
+  if (on.kind === 'room') {
+    if (inRoom() && inRoom().youAreHost && !on.oppLeft) { backToRoom(); return; }   // 호스트는 방 화면으로
+    if (inRoom() && inRoom().youAreHost) { await net.leave(on.id); backToRoom() || openLobby('rooms'); return; }
+    await net.leave(on.id); G = null; openLobby('rooms'); return;
+  }
+  await net.leave(on.id);
+  const tc = on.tc; G = null;
+  openLobby('quick');
+  startQuick(tc);
+}
+async function leaveOnline() {
+  const on = G.online;
+  if (!G.over) {
+    if (!(await confirmBox(G.game.history().length >= 2 ? '대국을 그만두고 나갈까요? (기권 처리)' : '대국을 그만두고 나갈까요? (첫 수 전이라 대국 취소)'))) return;
+    await net.resign(on.id);
+  }
+  $('#modal-end').hidden = true;
+  if (on.kind === 'room' && inRoom() && inRoom().youAreHost) { backToRoom() || openLobby('rooms'); return; }
+  await net.leave(on.id);
+  G = null;
+  openLobby(on.kind === 'room' ? 'rooms' : 'quick');
+}
+
+function promptBox(text) {
+  return new Promise((resolve) => {
+    $('#prompt-text').textContent = text;
+    $('#prompt-input').value = '';
+    $('#modal-prompt').hidden = false;
+    setTimeout(() => $('#prompt-input').focus(), 30);
+    const done = (v) => { $('#modal-prompt').hidden = true; $('#prompt-yes').onclick = $('#prompt-no').onclick = $('#prompt-input').onkeydown = null; resolve(v); };
+    $('#prompt-yes').onclick = () => done($('#prompt-input').value);
+    $('#prompt-no').onclick = () => done(null);
+    $('#prompt-input').onkeydown = (e) => { if (e.key === 'Enter') done($('#prompt-input').value); };
+  });
+}
+
+initOnline({ ui: { show, toast, prompt: promptBox, avatar: (n) => userAvatar(n) }, game: onlineHandlers });
+setProfileUpdater(updateProfile);
+$('#btn-online').addEventListener('click', () => { unlockAudio(); openLobby(); });
+
+// 계정 확인 후 홈으로 (처음이면 닉네임·실력 고르는 화면). 서버에 붙어 진행 중인 온라인 대국이 있으면 이어서
+initAccount({ show, toast, confirm: confirmBox, onReady: () => { show('home'); connectOnline(); } });

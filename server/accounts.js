@@ -94,6 +94,16 @@ function limiter(max, windowMs) {
   };
 }
 
+// 기기 키 → { uid, user } (온라인 소켓 접속 확인에도 씀)
+async function findByDeviceKey(store, key) {
+  key = String(key || '').trim();
+  if (!key || key.length > 100) return null;
+  const dk = await store.get(`deviceKeys/${sha(key)}`);
+  if (!dk) return null;
+  const u = await store.get(`users/${dk.uid}`);
+  return u ? { uid: dk.uid, user: u } : null;
+}
+
 function accountsRouter(store) {
   const r = express.Router();
   r.use(express.json({ limit: '8kb' }));
@@ -107,12 +117,7 @@ function accountsRouter(store) {
   // 기기 키로 내 계정 찾기
   async function auth(req) {
     const h = req.get('authorization') || '';
-    const key = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
-    if (!key || key.length > 100) return null;
-    const dk = await store.get(`deviceKeys/${sha(key)}`);
-    if (!dk) return null;
-    const u = await store.get(`users/${dk.uid}`);
-    return u ? { uid: dk.uid, user: u } : null;
+    return findByDeviceKey(store, h.startsWith('Bearer ') ? h.slice(7) : '');
   }
 
   r.get('/levels', (req, res) => res.json({ levels: LEVELS }));
@@ -210,4 +215,4 @@ function accountsRouter(store) {
   return r;
 }
 
-module.exports = { accountsRouter, checkName, cleanCode, publicProfile, LEVELS, MODES, PROVISIONAL_GAMES };
+module.exports = { accountsRouter, findByDeviceKey, checkName, cleanCode, publicProfile, LEVELS, MODES, PROVISIONAL_GAMES, HISTORY_MAX };

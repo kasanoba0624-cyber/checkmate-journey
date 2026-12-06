@@ -55,6 +55,7 @@ async function api(method, path, body) {
   } finally { clearTimeout(timer); }
 }
 function setProfile(p) { profile = p; ls.set(CACHE, JSON.stringify(p)); renderHomeUser(); }
+export function updateProfile(p) { if (p) setProfile(p); }
 
 // ---------- 아바타 ----------
 function hueOf(name) { let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % 360; }

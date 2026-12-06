@@ -56,14 +56,65 @@
           <span class="mode-title">봇 매칭</span>
           <span class="mode-desc">레이팅별 봇 11명과 연습 대국<br>레이팅 변화 없음</span>
         </button>
-        <button class="mode-card locked" id="btn-online" disabled>
+        <button class="mode-card" id="btn-online">
           <span class="mode-icon">♛</span>
           <span class="mode-title">온라인 매칭</span>
           <span class="mode-desc">퀵 매치 · 룸 생성<br>레이팅 변화 있음</span>
-          <span class="soon">준비 중</span>
         </button>
       </div>
       <button class="link-btn" id="btn-settings-home">설정</button>
+    </div>
+  </section>
+
+  <!-- 온라인 로비: 퀵 매치 / 방 찾기 -->
+  <section id="scr-online" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" id="ol-back" aria-label="뒤로">←</button>
+      <h2>온라인 매칭</h2>
+      <div class="ol-tabs"><button class="ol-tab" data-tab="quick">퀵 매치</button><button class="ol-tab" data-tab="rooms">방 찾기</button></div>
+      <span class="conn-state">연결 중…</span>
+    </header>
+    <div class="ol-body">
+      <div id="ol-quick" class="ol-pane">
+        <div class="ol-desc">같은 시간 설정을 고른 비슷한 레이팅의 상대와 바로 둡니다. 결과는 해당 모드 레이팅에 반영됩니다.</div>
+        <div class="qm-modes" id="ol-modes"></div>
+        <button class="primary-btn qm-go" id="qm-go">상대 찾기</button>
+      </div>
+      <div id="ol-rooms" class="ol-pane" hidden>
+        <div class="rooms-head">
+          <div class="ol-desc">방을 골라 들어가면 3초 뒤 대국이 시작됩니다. 방 대국에는 AI가 들어오지 않습니다.</div>
+          <button class="primary-btn" id="btn-room-create">방 만들기</button>
+        </div>
+        <div class="room-list" id="room-list"></div>
+      </div>
+    </div>
+    <div class="searching" id="searching" hidden>
+      <div class="search-card">
+        <img src="/pieces/wN.svg" alt="" class="search-knight">
+        <div class="search-title"><span id="search-what"></span> 상대를 찾는 중</div>
+        <div class="search-time" id="search-time">0:00</div>
+        <div class="search-sub" id="search-rating"></div>
+        <button class="ghost-btn" id="search-cancel">취소</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 방 대기 -->
+  <section id="scr-room" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" id="rm-leave" aria-label="방 나가기">←</button>
+      <h2 id="rm-name">방</h2>
+      <span class="conn-state">연결 중…</span>
+    </header>
+    <div class="room-body">
+      <div class="rm-info" id="rm-info"></div>
+      <div class="seats">
+        <div class="seat" id="rm-host"></div>
+        <div class="seat-vs">VS</div>
+        <div class="seat" id="rm-guest"></div>
+      </div>
+      <div class="rm-countdown" id="rm-countdown" hidden></div>
+      <div class="rm-hint" id="rm-hint"></div>
     </div>
   </section>
 
@@ -116,6 +167,7 @@
   <!-- 대국 화면 -->
   <section id="scr-game" class="screen">
     <div id="view3d"></div>
+    <div class="net-banner" id="net-banner" hidden></div>
     <div class="loading3d" id="loading3d" hidden><div class="ld-title">커피숍을 준비하는 중…</div><div class="ld-bar"><i id="ld-fill"></i></div><div class="ld-pct" id="ld-pct">0%</div></div>
     <div class="game-layout">
       <div class="board-col">
@@ -163,7 +215,8 @@
       <div class="end-title" id="end-title"></div>
       <div class="end-reason" id="end-reason"></div>
       <div class="end-players" id="end-players"></div>
-      <div class="end-rating">레이팅 변화 없음 · 봇 매칭</div>
+      <div class="end-rating" id="end-rating">레이팅 변화 없음 · 봇 매칭</div>
+      <div class="end-note" id="end-note" hidden></div>
       <div class="end-buttons">
         <button class="primary-btn" id="btn-rematch">재대국</button>
         <button class="ghost-btn" id="btn-newbot">새 상대</button>
@@ -208,6 +261,40 @@
       <div class="end-buttons">
         <button class="primary-btn" id="lv-go">이걸로 시작</button>
         <button class="ghost-btn" id="lv-back">다시 고르기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 방 만들기 창 -->
+  <div class="modal" id="modal-room" hidden>
+    <div class="modal-card">
+      <h3>방 만들기</h3>
+      <label class="field-label" for="rc-name">방 이름</label>
+      <input id="rc-name" class="text-input small" maxlength="20" autocomplete="off">
+      <div class="field-label">시간</div>
+      <div class="rc-times" id="rc-times"></div>
+      <div class="field-label">내 색</div>
+      <div class="chips" id="rc-color"></div>
+      <div class="field-label">레이팅</div>
+      <div class="chips" id="rc-rated"></div>
+      <label class="field-label" for="rc-pw">비밀번호 <small class="muted">(선택, 비우면 누구나 입장)</small></label>
+      <input id="rc-pw" class="text-input small" maxlength="20" autocomplete="off">
+      <div class="field-msg bad" id="rc-error" hidden></div>
+      <div class="end-buttons">
+        <button class="primary-btn" id="rc-go">방 열기</button>
+        <button class="ghost-btn" id="rc-cancel">취소</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 입력 창 (방 비밀번호) -->
+  <div class="modal" id="modal-prompt" hidden>
+    <div class="modal-card small">
+      <div class="confirm-text" id="prompt-text"></div>
+      <input id="prompt-input" class="text-input small" maxlength="20" autocomplete="off">
+      <div class="end-buttons">
+        <button class="primary-btn" id="prompt-yes">확인</button>
+        <button class="ghost-btn" id="prompt-no">취소</button>
       </div>
     </div>
   </div>

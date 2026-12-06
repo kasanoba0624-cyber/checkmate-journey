@@ -36,6 +36,17 @@ Render 환경 변수 `FIREBASE_SERVICE_ACCOUNT` 에 Firebase 서비스 계정 �
 | `nicknames/n_{소문자 닉네임}` | 닉네임 중복 금지 |
 | `deviceKeys/{sha256}` | 기기 키 해시 → 계정 |
 | `resumeCodes/{코드}` | 이어하기 코드 → 계정 |
+| `games/{id}` | 온라인 대국 기록 (기보·결과·레이팅 변화) |
+| `pairs/{날짜}_{uid}_{uid}` | '반영' 방에서 같은 상대와 하루에 둔 판 수 |
+
+## 4단계: 온라인 대전
+- 퀵 매치: 불렛(1+0·1+1·2+1)·블리츠(3+0·3+2·5+0)·래피드(10+0·10+5·15+10), 같은 시간 설정끼리, 대기 0~5초 ±100 · 5~15초 ±200 · 15초 이후 ±300 (AI로 채우는 것은 5단계)
+- 룸: 방 이름·시간·자기 색·반영/친선·비밀번호(선택), 방 찾기 목록(호스트 레이팅·모드·반영/친선·자물쇠), 입장 후 3초 카운트다운, 재대국은 색을 바꿔서, 손님이 나가면 호스트만 남은 대기 상태
+- 서버 기준 시계: 양쪽 첫 수 뒤부터 흐름, 통신 지연을 한 수당 최대 0.5초 빼 줌, 시간패(상대가 메이트할 기물이 없으면 무승부)
+- 첫 수 30초 안에 안 두면 대국 취소, 접속이 끊기면 60초 재접속 유예 후 패배 (새로고침하면 같은 대국으로 복귀)
+- 기권·무승부 제안/수락/거절·재대국 요청, 불렛·블리츠 프리무브(오른쪽 클릭·Esc로 취소)
+- 레이팅: Elo, K = 첫 20판 40 · 이후 20 · 2400 이상 10, 최저 100, '반영' 방도 같은 상대와 하루 3판까지만 반영
+- 대국 기록(`games` 컬렉션): 두 플레이어, 모드·시간, 반영/친선, 결과, 기보(PGN), 레이팅 변화
 
 ## 실행
 ```
@@ -44,6 +55,10 @@ npm start        # http://localhost:3000
 npm test         # 규칙 판정 검사
 node test/accounts.test.mjs http://localhost:3000   # 계정 API 검사 (CJ_TEST=1 로 서버를 켜면 횟수 제한 없이)
 python3 test/rig_check.py http://localhost:3000/    # 상대 캐릭터 자세 검사
+# 온라인 서버 검사 (기다림을 짧게 줄인 서버로)
+CJ_TEST=1 CJ_FIRST_MOVE_MS=2500 CJ_RECONNECT_MS=2500 CJ_COUNTDOWN_MS=400 CJ_LEAVE_GRACE_MS=800 PORT=3400 node server.js
+node test/online.test.mjs http://localhost:3400
+CJ_TEST=1 CJ_TEST_BASE_MS=2000 PORT=3401 node server.js && node test/online.test.mjs http://localhost:3401 flag   # 시간패
 ```
 Firestore 에뮬레이터로 시험할 때: `FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 FIREBASE_PROJECT_ID=test npm start`
 
