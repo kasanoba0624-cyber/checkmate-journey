@@ -19,8 +19,6 @@ export const QUALITY = {
   high: { pixelRatio: 2, shadows: true, shadowSize: 2048, bg: '4k', particles: 1, aa: true },
 };
 
-const YAW_MAX = 0.62, PITCH_MIN = 0.02, PITCH_MAX = 0.9, ZOOM_MIN = 1, ZOOM_MAX = 2.2;   // 머리 기준 시선 범위
-
 export class View3D {
   constructor(container, opts) {
     this.container = container;
@@ -185,16 +183,12 @@ export class View3D {
     this.steam = makeSteam(scene, this.steamSources, Math.round(36 * this.quality.particles));
     this.dust = makeDust(scene, Math.round(120 * this.quality.particles));
 
-    // 카메라: 내 자리에 앉은 머리(눈) 위치에 고정하고, 드래그하면 그 자리에서 고개를 돌리듯 둘러봄
-    // 기본 시선은 판 전체와 맞은편 상대의 얼굴까지 한 화면에 들어오게 판을 내려다봄
-    const look = new THREE.Vector3(0, this.tableTop + 0.2, 0.12);
-    this.eye = new THREE.Vector3(0, look.y + Math.sin(0.3) * 1.0, look.z - Math.cos(0.3) * 1.0);   // 내 머리(눈) 위치
-    const d0 = look.clone().sub(this.eye);
-    // yaw: 고개를 오른쪽(+)·왼쪽(-)으로 돌린 각, pitch: 아래로 내려다보는 각, zoom: 확대 배율
-    this.camHome = { yaw: 0, pitch: Math.atan2(-d0.y, d0.z), zoom: 1 };
+    // 카메라: 자리에 앉은 눈높이에서 판을 내려다봄
+    // 판 전체와 맞은편 상대의 얼굴까지 한 화면에 들어오게
+    this.camTarget = new THREE.Vector3(0, this.tableTop + 0.2, 0.12);
+    this.camHome = { yaw: 0, pitch: 0.3, dist: 1.0 };
     this.cam = { ...this.camHome };
     this.camGoal = { ...this.camHome };
-    this.camLook = new THREE.Vector3();
 
     this.applyBoardRotation();
     this.bindInput();
@@ -230,9 +224,8 @@ export class View3D {
       cam.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
       // 영역이 좁으면 시야를 넓혀 판이 잘리지 않게
       const fitW = R.width / R.height;
-      this.baseFov = fitW < 1.15 ? 50 * 1.15 / Math.max(0.6, fitW) : 50;
-    } else { cam.clearViewOffset(); this.baseFov = 50; }
-    cam.fov = this.baseFov / (this.cam ? this.cam.zoom : 1);
+      cam.fov = fitW < 1.15 ? 50 * 1.15 / Math.max(0.6, fitW) : 50;
+    } else cam.clearViewOffset();
     cam.updateProjectionMatrix();
   }
 
@@ -395,7 +388,7 @@ export class View3D {
     window.addEventListener('pointermove', (e) => this.onMove(e));
     window.addEventListener('pointerup', (e) => this.onUp(e));
     window.addEventListener('pointercancel', (e) => this.onUp(e, true));
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this.camGoal.zoom = clamp(this.camGoal.zoom * (1 - Math.sign(e.deltaY) * 0.08), ZOOM_MIN, ZOOM_MAX); }, { passive: false });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this.camGoal.dist = clamp(this.camGoal.dist * (1 + Math.sign(e.deltaY) * 0.08), 0.55, 1.3); }, { passive: false });
     el.addEventListener('dblclick', () => { this.camGoal = { ...this.camHome }; });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.style.touchAction = 'none';
@@ -419,7 +412,7 @@ export class View3D {
     this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.ptrs.size === 2) { // 두 손가락: 확대·축소
       const [p1, p2] = [...this.ptrs.values()];
-      this.pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), zoom: this.camGoal.zoom };
+      this.pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), dist: this.camGoal.dist };
       if (this.drag) this.cancelDrag();
       this.orbit = null; return;
     }
@@ -444,7 +437,7 @@ export class View3D {
     if (this.pinch && this.ptrs.size === 2) {
       const [p1, p2] = [...this.ptrs.values()];
       const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-      this.camGoal.zoom = clamp(this.pinch.zoom * d / Math.max(20, this.pinch.d), ZOOM_MIN, ZOOM_MAX);
+      this.camGoal.dist = clamp(this.pinch.dist * this.pinch.d / Math.max(20, d), 0.55, 1.3);
       return;
     }
     const d = this.drag;
@@ -460,10 +453,8 @@ export class View3D {
     const o = this.orbit;
     if (o && e.pointerId === o.pid) {
       const h = this.renderer.domElement.clientHeight || 600;
-      // 화면을 잡아 끄는 느낌: 오른쪽으로 끌면 고개가 왼쪽으로, 아래로 끌면 위를 봄
-      // 판이 화면에서 완전히 벗어나지 않게 고개 돌리는 범위를 제한
-      this.camGoal.yaw = clamp(o.yaw - (e.clientX - o.x) / h * 1.3, -YAW_MAX, YAW_MAX);
-      this.camGoal.pitch = clamp(o.pitch - (e.clientY - o.y) / h * 1.1, PITCH_MIN, PITCH_MAX);
+      this.camGoal.yaw = clamp(o.yaw - (e.clientX - o.x) / h * 2.2, -0.75, 0.75);
+      this.camGoal.pitch = clamp(o.pitch + (e.clientY - o.y) / h * 1.6, 0.12, 1.25);
     }
   }
 
@@ -566,13 +557,11 @@ export class View3D {
     this.tweens = this.tweens.filter((t) => !t.end);
     // 카메라 (부드럽게 따라감)
     const c = this.cam, g = this.camGoal, s = 1 - Math.exp(-dt * 10);
-    const z0 = c.zoom;
-    c.yaw += (g.yaw - c.yaw) * s; c.pitch += (g.pitch - c.pitch) * s; c.zoom += (g.zoom - c.zoom) * s;
-    // 머리 위치는 그대로, 바라보는 방향만 돌림 (화면 오른쪽 = 세계 -x 방향)
-    this.camera.position.copy(this.eye);
-    this.camLook.set(this.eye.x - Math.sin(c.yaw) * Math.cos(c.pitch), this.eye.y - Math.sin(c.pitch), this.eye.z + Math.cos(c.yaw) * Math.cos(c.pitch));
-    this.camera.lookAt(this.camLook);
-    if (Math.abs(c.zoom - z0) > 1e-4) { this.camera.fov = (this.baseFov || 50) / c.zoom; this.camera.updateProjectionMatrix(); }
+    c.yaw += (g.yaw - c.yaw) * s; c.pitch += (g.pitch - c.pitch) * s; c.dist += (g.dist - c.dist) * s;
+    const T = this.camTarget;
+    const cp = Math.cos(c.pitch) * c.dist;
+    this.camera.position.set(T.x - Math.sin(c.yaw) * cp, T.y + Math.sin(c.pitch) * c.dist, T.z - Math.cos(c.yaw) * cp);
+    this.camera.lookAt(T);
     // 시계 표시
     if (this.clockVisible) {
       const info = this.opts.clockInfo?.();
