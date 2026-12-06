@@ -442,3 +442,29 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 @media (max-width: 520px) { .qm-modes { grid-template-columns: 1fr; } .rooms-head { flex-direction: column; align-items: stretch; } }
 .toast.in-game { bottom: auto; top: 56px; }
 @media (max-height: 520px) { .toast.in-game { top: 42px; } }
+
+/* ---------- 5단계: 국기·그림 아바타·순위표 ---------- */
+@font-face { font-family: "Twemoji Country Flags"; unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E007F; src: url('/vendor/flags.woff2') format('woff2'); font-display: swap; }
+.flag { font-family: "Twemoji Country Flags", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; margin-left: 5px; font-size: .95em; line-height: 1; vertical-align: -1px; }
+.avatar.pic { font-size: 24px; text-shadow: none; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.player-bar .avatar.pic { font-size: 20px; }
+.avatar.big.pic { font-size: 40px; }
+.avatar.mini { width: 30px; height: 30px; border-radius: 8px; font-size: 14px; }
+.avatar.mini.pic { font-size: 17px; }
+.online-count { margin-left: auto; font-size: 12.5px; color: var(--accent2); }
+.online-count + .conn-state { margin-left: 12px; }
+.rank-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.rank-me { font-size: 13.5px; color: var(--muted); }
+.rank-list { display: flex; flex-direction: column; gap: 4px; }
+.rank-row { display: grid; grid-template-columns: 44px 36px 1fr auto 64px; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 11px; border: 1px solid transparent; background: var(--panel); text-align: left; font-size: 14.5px; }
+.rank-row:hover { border-color: rgba(226, 177, 91, .4); }
+.rank-row.me { border-color: var(--accent); background: rgba(226, 177, 91, .12); }
+.rk { font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+.rank-row.top1 .rk { color: #f5c542; } .rank-row.top2 .rk { color: #c9d1d9; } .rank-row.top3 .rk { color: #d9915a; }
+.rk-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; }
+.rk-games { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rk-rating { font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; color: var(--accent2); }
+.on-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--good); margin-left: 7px; flex: none; }
+.ep.link { cursor: pointer; }
+.ep.link span { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 700px), (max-height: 520px) { .rank-row { grid-template-columns: 34px 32px 1fr auto 52px; padding: 5px 8px; font-size: 13.5px; } .online-count { display: none; } }

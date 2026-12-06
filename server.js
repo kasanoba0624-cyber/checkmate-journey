@@ -9,8 +9,9 @@
 const path = require('path');
 const express = require('express');
 const { createStore } = require('./server/store');
-const { accountsRouter } = require('./server/accounts');
+const { accountsRouter, findByDeviceKey } = require('./server/accounts');
 const { attachOnline } = require('./server/online');
+const { AiHub } = require('./server/ai/hub');
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
@@ -37,7 +38,24 @@ const ENGINE_FILES = new Set(['stockfish-19-lite-single.js', 'stockfish-19-lite-
 
 app.get('/healthz', (req, res) => res.type('text/plain').send(`ok ${store.kind}${fsCheck ? ' ' + fsCheck : ''}${storeNote ? ' (' + storeNote + ')' : ''}`));
 app.get('/api/status', (req, res) => res.json({ storage: store.kind, persistent: store.kind === 'firestore' && fsCheck !== '' && !fsCheck.startsWith('연결 실패'), check: fsCheck || undefined, note: storeNote || undefined }));
-app.use('/api', accountsRouter(store));
+const hub = process.env.CJ_NO_AI === '1' ? null : new AiHub(store);   // AI 300명
+let online = null;
+// 순위표·접속자 수 (온라인 서버가 켜진 뒤 사용)
+app.get('/api/leaderboard', async (req, res) => {
+  const mode = ['bullet', 'blitz', 'rapid'].includes(req.query.mode) ? req.query.mode : 'blitz';
+  if (hub) await hub.ready;
+  let uid = null;
+  const h = req.get('authorization') || '';
+  if (h.startsWith('Bearer ')) { try { const a = await findByDeviceKey(store, h.slice(7)); uid = a && a.uid; } catch { /* */ } }
+  res.json(online ? online.leaderboard(mode, uid) : { mode, entries: [], me: null, online: 0 });
+});
+app.get('/api/online-count', (req, res) => res.json({ online: online ? online.onlineCount() : 0 }));
+app.use('/api', accountsRouter(store, { hub }));
+
+app.get('/vendor/flags.woff2', (req, res) => {   // 윈도우에서도 국기가 그림으로 보이게 (Twemoji 국기 글꼴)
+  res.set('Cache-Control', 'public, max-age=604800');
+  res.type('font/woff2').sendFile(nm('country-flag-emoji-polyfill', 'dist', 'TwemojiCountryFlags.woff2'));
+});
 
 app.get('/vendor/socket.io.esm.js', (req, res) => {
   res.set('Cache-Control', 'public, max-age=86400');
@@ -73,5 +91,5 @@ app.use(express.static(path.join(__dirname, 'public'), {
 app.use((req, res) => res.status(404).type('text/plain; charset=utf-8').send('찾을 수 없어요'));
 
 const server = app.listen(PORT, () => console.log(`체크메이트 저니 서버 :${PORT}`));
-const online = attachOnline(server, store);   // 온라인 대전 (Socket.IO)
+online = attachOnline(server, store, hub);   // 온라인 대전 (Socket.IO) + AI
 app.locals.online = online;

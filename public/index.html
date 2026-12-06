@@ -71,7 +71,8 @@
     <header class="topbar">
       <button class="icon-btn" id="ol-back" aria-label="뒤로">←</button>
       <h2>온라인 매칭</h2>
-      <div class="ol-tabs"><button class="ol-tab" data-tab="quick">퀵 매치</button><button class="ol-tab" data-tab="rooms">방 찾기</button></div>
+      <div class="ol-tabs"><button class="ol-tab" data-tab="quick">퀵 매치</button><button class="ol-tab" data-tab="rooms">방 찾기</button><button class="ol-tab" data-tab="ranks">순위표</button></div>
+      <span class="online-count" id="online-count"></span>
       <span class="conn-state">연결 중…</span>
     </header>
     <div class="ol-body">
@@ -79,6 +80,13 @@
         <div class="ol-desc">같은 시간 설정을 고른 비슷한 레이팅의 상대와 바로 둡니다. 결과는 해당 모드 레이팅에 반영됩니다.</div>
         <div class="qm-modes" id="ol-modes"></div>
         <button class="primary-btn qm-go" id="qm-go">상대 찾기</button>
+      </div>
+      <div id="ol-ranks" class="ol-pane" hidden>
+        <div class="rank-head">
+          <div class="chips" id="rank-modes"></div>
+          <div class="rank-me" id="rank-me"></div>
+        </div>
+        <div class="rank-list" id="rank-list"></div>
       </div>
       <div id="ol-rooms" class="ol-pane" hidden>
         <div class="rooms-head">
@@ -121,7 +129,7 @@
   <!-- 프로필 -->
   <section id="scr-profile" class="screen">
     <header class="topbar">
-      <button class="icon-btn" data-go="home" aria-label="뒤로">←</button>
+      <button class="icon-btn" id="pf-back" aria-label="뒤로">←</button>
       <h2>프로필</h2>
     </header>
     <div class="profile-body">
@@ -204,6 +212,7 @@
           <button class="act-btn" id="btn-newbot2">새 상대</button>
           <button class="act-btn" id="btn-pgn2">기보 보기</button>
           <button class="act-btn" id="btn-flip2">판 뒤집기</button>
+          <button class="act-btn" id="btn-exit2">나가기</button>
         </div>
       </aside>
     </div>
@@ -221,6 +230,7 @@
         <button class="primary-btn" id="btn-rematch">재대국</button>
         <button class="ghost-btn" id="btn-newbot">새 상대</button>
         <button class="ghost-btn" id="btn-pgn">기보 보기</button>
+        <button class="ghost-btn" id="btn-exit">나가기</button>
       </div>
       <button class="link-btn" id="btn-end-close">판 다시 보기</button>
     </div>

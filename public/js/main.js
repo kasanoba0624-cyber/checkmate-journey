@@ -5,8 +5,8 @@ import { Board2D } from './board2d.js';
 import { ChessClock, fmtClock } from './clock.js';
 import { BOTS, STYLE_NAMES, chooseBotMove, thinkTime, botAcceptsDraw, isEndgame } from './bots.js';
 import { sfx, unlockAudio, setSound, soundOn } from './sound.js';
-import { initAccount, myName, me, modeOf, ratingText, userAvatar, renderSettingsAccount, openProfile, updateProfile, __account } from './account.js';
-import { initOnline, connectOnline, openLobby, startQuick, net, setProfileUpdater, MODE_KO, inRoom, backToRoom } from './online.js';
+import { initAccount, myName, me, modeOf, ratingText, userAvatar, flagEl, renderSettingsAccount, openProfile, updateProfile, __account } from './account.js';
+import { initOnline, connectOnline, openLobby, startQuick, net, setProfileUpdater, MODE_KO, inRoom, backToRoom, leaveRoomToLobby } from './online.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -55,8 +55,8 @@ $$('[data-close]').forEach((b) => b.addEventListener('click', () => { $('#' + b.
 function avatarEl(bot, cls = '') {
   const d = document.createElement('div');
   d.className = 'avatar ' + cls;
-  if (!bot) return userAvatar(myName(), cls);
-  if (bot.online) return userAvatar(bot.name, cls);
+  if (!bot) return userAvatar(myName(), cls, me() && me().avatar);
+  if (bot.online) return userAvatar(bot.name, cls, bot.avatar);
   d.style.background = `linear-gradient(145deg, ${bot.color[0]}, ${bot.color[1]})`;
   d.textContent = bot.name[0];
   return d;
@@ -366,6 +366,7 @@ function showEndModal() {
   const ep = $('#end-players'); ep.innerHTML = '';
   const mk = (bot, label) => { const d = document.createElement('div'); d.className = 'ep'; d.appendChild(avatarEl(bot)); const s = document.createElement('span'); s.textContent = label; d.appendChild(s); return d; };
   const meEl = mk(null, G.online ? `${myName()} (${ratingText(G.online.myInfo)})` : myName()), op = mk(G.bot, `${G.bot.name} (${G.bot.rating})`);
+  if (G.online) { op.classList.add('link'); op.title = '프로필 보기'; op.onclick = () => openProfile(G.bot.name, 'game'); }
   renderEndRating();
   renderEndButtons();
   const vs = document.createElement('span'); vs.className = 'vs'; vs.textContent = o.result === '*' ? '—' : o.result.replace('1/2', '½').replace('1/2', '½');
@@ -487,6 +488,8 @@ function renderBars() {
     const info = document.createElement('div'); info.className = 'pb-info';
     const nm = document.createElement('div'); nm.className = 'pb-name';
     nm.textContent = bot ? bot.name : myName();
+    const cc = bot ? bot.country : G.online ? G.online.myInfo.country : null;
+    if (cc) nm.appendChild(flagEl(cc));
     // 내 레이팅: 이 시간 설정에 해당하는 모드(불렛·블리츠·래피드)의 값 (봇 대국은 레이팅에 반영 안 됨)
     const myR = bot ? '' : G.online ? ratingText(G.online.myInfo) : me() && modeOf(G.tc) ? ratingText(me().ratings[modeOf(G.tc)]) : '';
     if (bot || myR) { const r = document.createElement('span'); r.className = 'pb-rating'; r.textContent = `(${bot ? bot.rating : myR})`; nm.appendChild(r); }
@@ -735,6 +738,23 @@ $('#btn-rematch').addEventListener('click', rematch);
 $('#btn-rematch2').addEventListener('click', rematch);
 $('#btn-newbot').addEventListener('click', newBot);
 $('#btn-newbot2').addEventListener('click', newBot);
+// 대국이 끝난 뒤 '나가기': 봇은 봇 선택, 퀵 매치는 온라인 로비, 방 대국은 방에서 나가 방 찾기로
+async function exitGame() {
+  $('#modal-end').hidden = true;
+  if (G && G.online) {
+    const on = G.online;
+    if (!G.over) { if (!(await confirmBox('대국을 그만두고 나갈까요? (기권 처리)'))) return; await net.resign(on.id); }
+    if (on.kind === 'room' && inRoom()) { G = null; await leaveRoomToLobby(); return; }
+    await net.leave(on.id);
+    G = null;
+    openLobby(on.kind === 'room' ? 'rooms' : 'quick');
+    return;
+  }
+  token++; engine.stop();
+  renderBotGrid(); renderSetup(); show('bots');
+}
+$('#btn-exit').addEventListener('click', exitGame);
+$('#btn-exit2').addEventListener('click', exitGame);
 $('#btn-pgn').addEventListener('click', openPgn);
 $('#btn-pgn2').addEventListener('click', openPgn);
 $('#btn-end-close').addEventListener('click', () => { $('#modal-end').hidden = true; });
@@ -829,7 +849,7 @@ function buildOnline(s, { fresh = false } = {}) {
   G = {
     online: { id: s.id, kind: s.kind, mode: s.mode, tc: s.tc, rated: s.rated, roomId: s.roomId, draw: s.draw, rematch: s.rematch || [],
       oppLeft: (s.left || []).includes(opp), oppDisc: s.oppDisc != null ? performance.now() + s.oppDisc : null, myInfo: mine, ratings: null, note: null },
-    bot: { name: op.nick, rating: ratingText(op), color: nickColors(op.nick), online: true },
+    bot: { name: op.nick, rating: ratingText(op), color: nickColors(op.nick), online: true, country: op.country, avatar: op.avatar },
     tc: { id: s.tc, base: s.base / 60000, inc: s.inc / 1000 }, my, opp,
     game: new Chess(), startFen: new Chess().fen(), clock: new ChessClock(s.base, s.inc),
     snaps: [], over: null, viewPly: null, firstMove: { w: null, b: null }, evals: [], startedAt: new Date(), premove: null,

@@ -1,6 +1,6 @@
 // 4단계: 온라인 — 서버 연결, 퀵 매치, 방 찾기·방 만들기·방 대기, 대국 이벤트를 대국 화면(main.js)에 넘김
 import { io } from '/vendor/socket.io.esm.js';
-import { me, ratingText, MODES } from './account.js';
+import { me, ratingText, MODES, flagEl, userAvatar, openProfile } from './account.js';
 
 const $ = (s) => document.querySelector(s);
 const QUICK = {
@@ -100,8 +100,54 @@ function setTab(tab) {
   document.querySelectorAll('.ol-tab').forEach((b) => b.classList.toggle('sel', b.dataset.tab === tab));
   $('#ol-quick').hidden = tab !== 'quick';
   $('#ol-rooms').hidden = tab !== 'rooms';
+  $('#ol-ranks').hidden = tab !== 'ranks';
   if (tab === 'rooms') watchRooms(); else unwatchRooms();
   if (tab === 'quick') renderQuick();
+  if (tab === 'ranks') loadRanks();
+  refreshCount();
+}
+
+// ---------- 접속자 수 ----------
+let countTimer = null;
+async function refreshCount() {
+  clearTimeout(countTimer);
+  if (!$('#scr-online').classList.contains('active')) return;
+  try { const r = await (await fetch('/api/online-count')).json(); $('#online-count').textContent = `접속 중 ${r.online.toLocaleString('ko-KR')}명`; } catch { /* */ }
+  countTimer = setTimeout(refreshCount, 20000);
+}
+
+// ---------- 순위표 (사람과 AI가 함께) ----------
+let rankMode = ls.get('rankMode', 'blitz');
+async function loadRanks() {
+  const chips = $('#rank-modes'); chips.innerHTML = '';
+  for (const m of MODES) {
+    const b = document.createElement('button'); b.className = 'chip' + (m.id === rankMode ? ' sel' : ''); b.textContent = m.label;
+    b.addEventListener('click', () => { rankMode = m.id; ls.set('rankMode', m.id); loadRanks(); });
+    chips.appendChild(b);
+  }
+  const box = $('#rank-list');
+  box.innerHTML = '<div class="room-empty">불러오는 중…</div>';
+  let key = null; try { key = localStorage.getItem('cj.deviceKey'); } catch { /* */ }
+  let d;
+  try { d = await (await fetch('/api/leaderboard?mode=' + rankMode, { headers: key ? { authorization: 'Bearer ' + key } : {} })).json(); }
+  catch { box.innerHTML = '<div class="room-empty">순위표를 불러오지 못했어요</div>'; return; }
+  $('#rank-me').textContent = d.me ? `내 순위 ${d.me.rank.toLocaleString('ko-KR')}위 / ${d.total.toLocaleString('ko-KR')}명 · ${d.me.rating}` : `${MODE_KO[rankMode]} 온라인 대국을 10판 이상 두면 순위에 올라갑니다`;
+  box.innerHTML = '';
+  for (const e of d.entries) {
+    const row = document.createElement('button');
+    row.className = 'rank-row' + (e.me ? ' me' : '') + (e.rank <= 3 ? ' top' + e.rank : '');
+    row.innerHTML = '<span class="rk"></span><span class="rk-av"></span><span class="rk-name"></span><span class="rk-games"></span><span class="rk-rating"></span>';
+    row.querySelector('.rk').textContent = e.rank;
+    row.querySelector('.rk-av').appendChild(userAvatar(e.nick, 'mini', e.avatar));
+    const nm = row.querySelector('.rk-name');
+    const t = document.createElement('span'); t.textContent = e.nick; nm.appendChild(t);
+    if (e.country) nm.appendChild(flagEl(e.country));
+    if (e.online) { const dot = document.createElement('i'); dot.className = 'on-dot'; dot.title = '접속 중'; nm.appendChild(dot); }
+    row.querySelector('.rk-games').textContent = `${e.games.toLocaleString('ko-KR')}판`;
+    row.querySelector('.rk-rating').textContent = e.rating;
+    row.addEventListener('click', () => openProfile(e.nick, 'online'));
+    box.appendChild(row);
+  }
 }
 document.querySelectorAll('.ol-tab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 $('#ol-back').addEventListener('click', () => { unwatchRooms(); ui.show('home'); });
@@ -181,6 +227,7 @@ function renderRooms(err) {
     el.querySelector('.ri-lock').hidden = !r.locked;
     el.querySelector('.ri-title').textContent = r.name;
     el.querySelector('.ri-nick').textContent = r.host.nick;
+    if (r.host.country) el.querySelector('.ri-nick').appendChild(flagEl(r.host.country));
     el.querySelector('.ri-r').textContent = ratingText(r.host);
     el.querySelector('.ri-tc').textContent = `${MODE_KO[r.mode]} ${r.tc}`;
     const rb = el.querySelector('.ri-rated'); rb.textContent = r.rated ? '반영' : '친선'; rb.classList.add(r.rated ? 'rated' : 'friendly');
@@ -260,8 +307,9 @@ function renderRoom() {
     el.innerHTML = '';
     const l = document.createElement('div'); l.className = 'seat-label'; l.textContent = label; el.appendChild(l);
     if (p) {
-      el.appendChild(ui.avatar(p.nick));
+      el.appendChild(userAvatar(p.nick, '', p.avatar));
       const n = document.createElement('div'); n.className = 'seat-name'; n.textContent = p.nick;
+      if (p.country) n.appendChild(flagEl(p.country));
       const rr = document.createElement('div'); rr.className = 'seat-rating'; rr.textContent = `${MODE_KO[r.mode]} ${ratingText(p)}`;
       el.append(n, rr);
       el.classList.remove('empty');

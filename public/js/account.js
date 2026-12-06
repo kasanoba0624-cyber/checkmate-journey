@@ -59,13 +59,32 @@ export function updateProfile(p) { if (p) setProfile(p); }
 
 // ---------- 아바타 ----------
 function hueOf(name) { let h = 0; for (const c of name) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % 360; }
-export function userAvatar(name, cls = '') {
+// 아바타: 그림(이모지) 아바타가 있으면 그것, 없으면 닉네임 첫 글자 기본 아바타
+export function userAvatar(name, cls = '', avatar = null) {
   const d = document.createElement('div');
   d.className = 'avatar user ' + cls;
+  if (avatar && avatar.e) {
+    d.classList.add('pic');
+    d.style.background = `radial-gradient(circle at 35% 30%, hsl(${avatar.h} 70% 82%), hsl(${(avatar.h + 30) % 360} 50% 52%))`;
+    d.textContent = avatar.e;
+    return d;
+  }
   const h = hueOf(name || '?');
   d.style.background = `linear-gradient(145deg, hsl(${h} 55% 68%), hsl(${(h + 25) % 360} 45% 36%))`;
   d.textContent = [...(name || '?')][0].toUpperCase();
   return d;
+}
+// 국기: 나라 코드(KR) → 국기 이모지 (윈도우에서도 보이게 국기 글꼴을 씀)
+export function flagText(cc) {
+  if (!cc || !/^[A-Z]{2}$/.test(cc)) return '';
+  return String.fromCodePoint(...[...cc].map((ch) => 0x1F1E6 + ch.charCodeAt(0) - 65));
+}
+export function flagEl(cc) {
+  const s = document.createElement('span');
+  s.className = 'flag';
+  s.textContent = flagText(cc);
+  s.title = cc || '';
+  return s;
 }
 
 // ---------- 시작 ----------
@@ -214,10 +233,11 @@ function renderHomeUser() {
   if (!profile) { box.hidden = true; return; }
   box.hidden = false;
   box.innerHTML = '';
-  box.appendChild(userAvatar(profile.nickname));
+  box.appendChild(userAvatar(profile.nickname, '', profile.avatar));
   const t = document.createElement('div');
   t.className = 'hu-text';
   const n = document.createElement('div'); n.className = 'hu-name'; n.textContent = profile.nickname;
+  if (profile.country) n.appendChild(flagEl(profile.country));
   const rr = document.createElement('div'); rr.className = 'hu-ratings';
   for (const m of MODES) {
     const s = document.createElement('span');
@@ -233,7 +253,9 @@ $('#home-user').addEventListener('click', () => openProfile());
 
 // ---------- 프로필 ----------
 const fmtDate = (t) => { const d = new Date(t); return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일`; };
-export async function openProfile(name = null) {
+let profileBack = 'home';
+export async function openProfile(name = null, back = 'home') {
+  profileBack = back;
   let p = profile;
   if (name && (!profile || name.toLowerCase() !== profile.nickname.toLowerCase())) {
     const r = await api('GET', '/players/' + encodeURIComponent(name));
@@ -253,10 +275,11 @@ function renderProfile(p) {
   shown = p;
   const head = $('#pf-head');
   head.innerHTML = '';
-  head.appendChild(userAvatar(p.nickname, 'big'));
+  head.appendChild(userAvatar(p.nickname, 'big', p.avatar));
   const t = document.createElement('div');
   t.innerHTML = '<div class="pf-name"></div><div class="pf-sub"></div>';
   t.querySelector('.pf-name').textContent = p.nickname;
+  if (p.country) t.querySelector('.pf-name').appendChild(flagEl(p.country));
   const lv = LEVELS[p.level];
   t.querySelector('.pf-sub').textContent = `가입 ${fmtDate(p.joinedAt)}${lv ? ' · 시작 실력: ' + lv.label : ''}`;
   head.appendChild(t);
@@ -289,8 +312,9 @@ function renderProfile(p) {
   }
   const note = $('#pf-note');
   const anyGames = MODES.some((m) => p.ratings[m.id].games > 0);
-  note.textContent = anyGames ? '' : '온라인 대국을 두면 레이팅과 승·무·패가 여기에 쌓입니다. 봇 매칭은 레이팅에 반영되지 않습니다.';
-  note.hidden = anyGames;
+  const mine = profile && p.nickname === profile.nickname;
+  note.textContent = anyGames || !mine ? '' : '온라인 대국을 두면 레이팅과 승·무·패가 여기에 쌓입니다. 봇 매칭은 레이팅에 반영되지 않습니다.';
+  note.hidden = anyGames || !mine;
   drawGraph(p);
 }
 
@@ -399,3 +423,5 @@ $('#sa-new').addEventListener('click', async () => {
 
 // 시험용
 export const __account = { api, get profile() { return profile; }, get online() { return online; } };
+
+$('#pf-back').addEventListener('click', () => ui.show(profileBack));

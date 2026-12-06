@@ -69,6 +69,8 @@ function firestoreStore() {
       }
     },
     async ping() { await withTimeout(db.doc('meta/ping').get(), 10000, 'Firestore 연결 확인'); return true; },
+    // 컬렉션 전체 읽기 (AI 300명, 순위표용 사용자 목록)
+    async list(col) { const q = await withTimeout(db.collection(col).get(), 30000, 'Firestore 목록'); return q.docs.map((d) => ({ id: d.id, data: d.data() })); },
   };
 }
 
@@ -117,6 +119,7 @@ function localStore(file) {
       return run;
     },
     async ping() { return true; },
+    async list(col) { const pre = col + '/'; return Object.keys(data).filter((k) => k.startsWith(pre) && !k.slice(pre.length).includes('/')).map((k) => ({ id: k.slice(pre.length), data: clone(data[k]) })); },
   };
 }
 

@@ -10,7 +10,11 @@ const crypto = require('crypto');
 const { Server } = require('socket.io');
 const { Chess } = require('chess.js');
 const { findByDeviceKey, publicProfile, PROVISIONAL_GAMES, HISTORY_MAX } = require('./accounts');
-const { elo } = require('./rating');
+const { elo, expected } = require('./rating');
+const { aiThinkTime } = require('./ai/hub');
+const { EnginePool } = require('./ai/engine');
+const rnd = (a, b) => a + Math.random() * (b - a);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const TIMES = {
   '1+0': [1, 0, 'bullet'], '1+1': [1, 1, 'bullet'], '2+1': [2, 1, 'bullet'],
@@ -38,13 +42,17 @@ const REASONS = {
   abort_left: '첫 수 전에 나가 대국이 취소되었습니다', abort_disc: '첫 수 전에 접속이 끊겨 대국이 취소되었습니다',
 };
 
-function attachOnline(httpServer, store) {
+function attachOnline(httpServer, store, hub = null) {
   const io = new Server(httpServer, { cors: { origin: false }, pingInterval: 10000, pingTimeout: 8000, maxHttpBufferSize: 16e3 });
   const users = new Map();   // uid → { uid, nick, sockets:Set, game, room, leaveTimer, lag }
   const queue = new Map();   // uid → { uid, nick, tc, mode, rating, provisional, games, since }
   const rooms = new Map();   // id → room
   const games = new Map();   // id → game
-  const toU = (uid, ev, data) => io.to('u:' + uid).emit(ev, data);
+  const isAI = (uid) => typeof uid === 'string' && uid.startsWith('ai:');
+  const toU = (uid, ev, data) => (isAI(uid) ? setImmediate(() => aiEvent(uid, ev, data)) : io.to('u:' + uid).emit(ev, data));
+  const humans = new Map();  // 순위표용: uid → { nick, country, avatar, ratings }
+  store.list('users').then((list) => { for (const { id, data } of list) humans.set(id, { nick: data.nickname, country: data.country || null, avatar: data.avatar || null, ratings: data.ratings }); })
+    .catch((e) => console.error('[순위표] 사용자 목록 실패', e.message));
   const userOf = (uid) => users.get(uid);
 
   // ---------- 접속 확인: 브라우저에 저장된 기기 키 ----------
@@ -58,12 +66,14 @@ function attachOnline(httpServer, store) {
   });
 
   async function loadPlayer(uid, mode) {
+    if (isAI(uid)) return hub.player(uid.slice(3), mode);
     const u = await store.get(`users/${uid}`);
     if (!u) throw new Error('no user');
     const r = u.ratings[mode];
-    return { uid, nick: u.nickname, rating: r.rating, games: r.games, provisional: r.games < PROVISIONAL_GAMES };
+    return { uid, nick: u.nickname, rating: r.rating, games: r.games, provisional: r.games < PROVISIONAL_GAMES, country: u.country || null, avatar: u.avatar || null };
   }
-  const pub = (p) => ({ nick: p.nick, rating: p.rating, provisional: p.provisional });
+  // 상대에게 보여 주는 값 (사람과 AI가 똑같은 모양: AI인지 알 수 없게)
+  const pub = (p) => ({ nick: p.nick, rating: p.rating, provisional: p.provisional, country: p.country || null, avatar: p.avatar || null });
   const busy = (u) => {
     if (u.game) { const g = games.get(u.game); if (g && !g.over) return '진행 중인 대국이 있어요'; }
     if (queue.has(u.uid)) return '이미 상대를 찾는 중이에요';
@@ -106,6 +116,7 @@ function attachOnline(httpServer, store) {
       disc: { w: null, b: null }, timer: null, rematch: new Set(), left: new Set(), startedAt: now,
     };
     games.set(g.id, g);
+    for (const c of ['w', 'b']) if (isAI(g.p[c].uid)) hub.busy.add(g.p[c].uid.slice(3));
     for (const c of ['w', 'b']) {
       const u = userOf(g.p[c].uid);
       if (u) { u.game = g.id; if (u.sockets.size === 0) g.disc[c] = now + RECONNECT_MS; }
@@ -113,6 +124,62 @@ function attachOnline(httpServer, store) {
     }
     schedule(g);
     return g;
+  }
+
+  // 수 두기 (사람·AI 공용). lagUid: 통신 지연 보정을 받을 사람 (AI는 null)
+  function playMove(g, c, uci, ply, lagUid) {
+    if (g.over) return { error: 'over', state: lagUid ? snapshot(g, lagUid) : null };
+    if (g.chess.turn() !== c || ply !== g.uci.length) return { error: 'turn', state: lagUid ? snapshot(g, lagUid) : null };
+    const now = Date.now();
+    let elapsed = 0;
+    if (g.running === c) {
+      elapsed = Math.max(0, now - g.stamp - (lagUid ? lagOf(lagUid) : 0));   // 통신 지연은 최대 0.5초까지 빼 줌
+      if (g.ms[c] - elapsed <= 0) { flag(g, c); return { error: 'flag' }; }
+    }
+    let mv;
+    try { mv = g.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || undefined }); }
+    catch { return { error: 'illegal', state: lagUid ? snapshot(g, lagUid) : null }; }
+    if (g.running === c) g.ms[c] -= elapsed;
+    g.uci.push(mv.lan);
+    const n = g.uci.length;
+    g.first[c] = null;
+    if (n === 1) g.first.b = now + FIRST_MOVE_MS;
+    if (n === 2) { g.running = 'w'; g.stamp = now; }                    // 흑의 첫 수 뒤 백 시계부터
+    else if (n > 2) { g.ms[c] += g.inc; g.running = other(c); g.stamp = now; }
+    const declined = g.draw === other(c);
+    if (declined) g.draw = null;                                          // 수를 두면 상대의 무승부 제안은 거절
+    toGame(g, 'game:move', { uci: mv.lan, san: mv.san, ply: n, clock: clockState(g), draw: g.draw });
+    if (declined) toGame(g, 'game:draw:declined', { by: c });
+    const ch = g.chess;
+    if (ch.isCheckmate()) finish(g, c, 'checkmate');
+    else if (ch.isStalemate()) finish(g, null, 'stalemate');
+    else if (ch.isInsufficientMaterial()) finish(g, null, 'insufficient');
+    else if (ch.isThreefoldRepetition()) finish(g, null, 'threefold');
+    else if (ch.isDrawByFiftyMoves()) finish(g, null, 'fifty');
+    else schedule(g);
+    return { ok: true };
+  }
+  function offerDraw(g, c) {
+    if (g.uci.length < 2) return { error: 'early', message: '양쪽이 첫 수를 둔 뒤에 제안할 수 있어요' };
+    if (g.draw === other(c)) { finish(g, null, 'agreement'); return { ok: true, accepted: true }; }
+    if (g.draw === c) return { ok: true, pending: true };
+    g.draw = c;
+    toGame(g, 'game:draw', { by: c });
+    return { ok: true };
+  }
+  function declineDraw(g, c) {
+    if (g.over || g.draw !== other(c)) return { error: 'no_offer' };
+    g.draw = null;
+    toGame(g, 'game:draw:declined', { by: c });
+    return { ok: true };
+  }
+  async function requestRematch(g, c) {
+    if (!games.has(g.id) || !g.over) return { error: 'no_game' };
+    if (g.left.has(other(c))) return { error: 'left', message: '상대가 이미 나갔어요' };
+    g.rematch.add(c);
+    if (g.rematch.size < 2) { toGame(g, 'game:rematch', { by: c }); return { ok: true, waiting: true }; }
+    await rematch(g);
+    return { ok: true };
   }
 
   // 다음에 일어날 일(시간패·첫 수 마감·재접속 마감)에 맞춰 타이머 하나
@@ -179,7 +246,9 @@ function attachOnline(httpServer, store) {
     })();
     const now = Date.now();
     const out = await store.tx(async (t) => {
-      const uw = await t.get(`users/${g.p.w.uid}`), ub = await t.get(`users/${g.p.b.uid}`);
+      const getP = async (uid) => (isAI(uid) ? JSON.parse(JSON.stringify(hub.get(uid.slice(3)))) : t.get(`users/${uid}`));
+      const pathOf = (uid) => (isAI(uid) ? `ai/${uid.slice(3)}` : `users/${uid}`);
+      const uw = await getP(g.p.w.uid), ub = await getP(g.p.b.uid);
       let rated = g.over.rated, note = null, pairPath = null, pair = null;
       if (rated && g.kind === 'room') {
         const [a, b] = [g.p.w.uid, g.p.b.uid].sort();
@@ -194,8 +263,8 @@ function attachOnline(httpServer, store) {
         const upd = (u, r, after, s, uid, color) => {
           const hist = ((u.history && u.history[g.mode]) || []).concat([{ t: now, r: after }]).slice(-HISTORY_MAX);
           const nr = { rating: after, games: r.games + 1, best: Math.max(r.best, after), w: r.w + (s === 1 ? 1 : 0), d: r.d + (s === 0.5 ? 1 : 0), l: r.l + (s === 0 ? 1 : 0) };
-          t.update(`users/${uid}`, { ratings: { [g.mode]: nr }, history: { [g.mode]: hist } });
-          ratings[color] = { before: r.rating, after, delta: after - r.rating, provisional: nr.games < PROVISIONAL_GAMES };
+          t.update(pathOf(uid), { ratings: { [g.mode]: nr }, history: { [g.mode]: hist } });
+          ratings[color] = { before: r.rating, after, delta: after - r.rating, provisional: nr.games < PROVISIONAL_GAMES, oppBefore: (color === 'w' ? rb : rw).rating };
           return { ...u, ratings: { ...u.ratings, [g.mode]: nr }, history: { ...(u.history || {}), [g.mode]: hist } };
         };
         const nw = upd(uw, rw, n.a, score, g.p.w.uid, 'w');
@@ -213,6 +282,20 @@ function attachOnline(httpServer, store) {
     g.over.note = out.note;
     if (out.rated) {
       const { profiles, ...rs } = out.ratings;
+      for (const c of ['w', 'b']) {
+        const uid = g.p[c].uid, sc = c === 'w' ? score : 1 - score;
+        if (isAI(uid)) {
+          // AI: 메모리 값도 같게 바꾸고 연승·연패·보정 값 저장
+          const id = uid.slice(3);
+          hub.applyGame(id, g.mode, rs[c].after, sc, { vsHuman: !isAI(g.p[other(c)].uid), expectedScore: expected(rs[c].before, rs[c].oppBefore) });
+          store.tx(async (t) => { t.update(`ai/${id}`, hub.saveFields(hub.get(id))); }).catch((e) => console.error('[AI 저장]', e.message));
+        } else {
+          const h = humans.get(uid);
+          const pr = profiles[c];
+          humans.set(uid, { nick: pr.nickname, country: pr.country, avatar: pr.avatar, ratings: { ...(h ? h.ratings : {}), ...Object.fromEntries(Object.entries(pr.ratings).map(([m, v]) => [m, { rating: v.rating, games: v.games }])) } });
+        }
+      }
+      for (const c of ['w', 'b']) delete rs[c].oppBefore;
       g.over.ratings = rs;
       toGame(g, 'game:ratings', { ratings: rs });
       for (const c of ['w', 'b']) toU(g.p[c].uid, 'profile', { profile: profiles[c] });
@@ -224,19 +307,26 @@ function attachOnline(httpServer, store) {
 
   async function rematch(g) {
     const [w, b] = await Promise.all([loadPlayer(g.p.b.uid, g.mode), loadPlayer(g.p.w.uid, g.mode)]); // 색을 바꿔서
+    for (const c of ['w', 'b']) { const st = aiStates.get(g.id + c); if (st) { st.timers.forEach(clearTimeout); aiStates.delete(g.id + c); } }
     games.delete(g.id);
     const ng = startGame({ kind: g.kind, tc: g.tc, rated: g.rated, white: w, black: b, roomId: g.roomId });
     if (g.roomId) { const r = rooms.get(g.roomId); if (r) { r.state = 'playing'; r.gameId = ng.id; sendRoom(r); } }
   }
 
   // 대국에서 나감 (끝난 뒤 '새 상대'·'방 나가기', 또는 진행 중이면 기권 처리)
-  function leaveGame(uid) {
-    const u = userOf(uid);
-    if (!u || !u.game) return;
-    const g = games.get(u.game);
-    u.game = null;
+  function leaveGame(uid, gameId = null) {
+    let g;
+    if (isAI(uid)) g = games.get(gameId);
+    else {
+      const u = userOf(uid);
+      if (!u || !u.game) return;
+      g = games.get(u.game);
+      u.game = null;
+    }
     if (!g) return;
     const c = colorOf(g, uid);
+    if (!c || g.left.has(c)) return;
+    if (isAI(uid)) { hub.busy.delete(uid.slice(3)); aiStates.delete(g.id + c); }
     if (!g.over) finish(g, g.uci.length >= 2 ? other(c) : null, g.uci.length >= 2 ? 'resign' : 'abort_left', c);
     g.left.add(c);
     g.rematch.clear();
@@ -244,9 +334,99 @@ function attachOnline(httpServer, store) {
     if (g.left.size === 2) games.delete(g.id);
   }
 
+  // ================= AI 300명 (기획서 'AI 플레이어 300명') =================
+  let brain = null, engines = null;
+  const aiStates = new Map();   // gameId+색 → { evals, lastSwing, thinkingPly, drawAt, stay, timers }
+  async function aiInit() {
+    if (!hub) return;
+    const { createBrain } = await import('../public/js/botbrain.js');
+    brain = createBrain(Chess);
+    engines = new EnginePool(env('CJ_AI_ENGINES', 2));
+  }
+  const aiReady = aiInit().catch((e) => console.error('[AI 엔진]', e.message));
+  const aist = (g, c) => { const k = g.id + c; if (!aiStates.has(k)) aiStates.set(k, { evals: [], lastSwing: false, thinkingPly: -1, drawAt: -99, stay: false, timers: [] }); return aiStates.get(k); };
+  const later = (st, ms, fn) => { const t = setTimeout(fn, ms); st.timers.push(t); return t; };
+
+  function aiEvent(uid, ev, d) {
+    const g = d && games.get(d.id);
+    if (!g) return;
+    const c = colorOf(g, uid);
+    if (!c || g.left.has(c)) return;
+    const st = aist(g, c);
+    if (ev === 'game:start' || ev === 'game:move') { if (!g.over && g.chess.turn() === c) aiThink(g, c).catch((e) => console.error('[AI 수]', e.message)); }
+    else if (ev === 'game:draw' && d.by !== c) later(st, rnd(800, 2500), () => aiAnswerDraw(g, c));
+    else if (ev === 'game:end') aiAfterGame(g, c);
+    else if (ev === 'game:rematch' && d.by !== c) { if (st.stay) later(st, rnd(1000, 3000), () => requestRematch(g, c)); }
+    else if (ev === 'game:opp:left') later(st, rnd(300, 1500), () => leaveGame(uid, g.id));
+  }
+
+  async function aiThink(g, c) {
+    await aiReady;
+    const st = aist(g, c);
+    const ply = g.uci.length;
+    if (st.thinkingPly === ply || !brain) return;
+    st.thinkingPly = ply;
+    const a = hub.get(g.p[c].uid.slice(3));
+    const t0 = Date.now();
+    const myMs = remaining(g, c);
+    const last = g.chess.history({ verbose: true }).slice(-1)[0];
+    const recapture = !!(last && last.captured && g.chess.moves({ verbose: true }).some((m) => m.to === last.to && m.captured));
+    const base = { kind: g.mode, ply, myMs, baseMs: g.base, incMs: g.inc, speed: a.speed, lastSwing: st.lastSwing, recapture, openingPlies: a.openingPlies, rating: a.hidden[g.mode] };
+    const plan = aiThinkTime({ ...base, reason: null, lines: null });
+    const bot = hub.brainFor(a, g.mode);
+    bot.movetime = plan.tag === 'premove' ? 40 : Math.max(60, Math.min(plan.ms * 0.6, 3000));   // 엔진 계산은 생각 시간 안에서
+    if (plan.tag === 'premove') bot.depth = Math.min(bot.depth, 4);
+    let pick;
+    try { pick = await brain.chooseMove(engines, g.chess, bot, { timeFrac: g.base ? myMs / g.base : 1, blunderOnlyUnderPressure: true }); }
+    catch (e) { const ms = g.chess.moves({ verbose: true }); pick = { uci: ms[Math.floor(Math.random() * ms.length)].lan, reason: 'random' }; }
+    if (g.over || g.uci.length !== ply) return;
+    // 평가가 크게 기운 상태가 3수 이상 이어지면 기권 성향에 따라 기권
+    const ev = pick.lines && pick.lines.length ? pick.lines[0].score : null;
+    if (ev != null) {
+      const prev = st.evals.length ? st.evals[st.evals.length - 1] : null;
+      st.lastSwing = prev != null && ev - prev > 250;
+      st.evals.push(ev);
+      const l3 = st.evals.slice(-3);
+      if (l3.length === 3 && l3.every((x) => x < -900) && Math.random() < a.resign * 0.5) {
+        await sleep(Math.min(rnd(1500, 4000), Math.max(100, remaining(g, c) - 500)));
+        if (!g.over && g.uci.length === ply) finish(g, other(c), 'resign', c);
+        return;
+      }
+    }
+    const fin = ['opening', 'easy', 'long', 'pressure', 'premove'].includes(plan.tag) ? plan : aiThinkTime({ ...base, myMs: remaining(g, c), reason: pick.reason, lines: pick.lines, lastSwing: st.lastSwing });
+    const wait = fin.ms - (Date.now() - t0);
+    if (wait > 0) await sleep(wait);
+    if (g.over || g.uci.length !== ply) return;
+    if (g.draw === other(c)) { aiAnswerDraw(g, c); if (g.over) return; }   // 받은 무승부 제안에 먼저 답함
+    playMove(g, c, pick.uci, ply, null);
+    // 동등한 엔드게임에서는 가끔 무승부 제안
+    if (!g.over && ev != null && Math.abs(ev) <= 30 && g.uci.length >= 60 && g.uci.length - st.drawAt >= 20 && brain.isEndgame(g.chess) && Math.random() < 0.3) {
+      st.drawAt = g.uci.length;
+      later(st, rnd(400, 1500), () => { if (!g.over && !g.draw) offerDraw(g, c); });
+    }
+  }
+  function aiAnswerDraw(g, c) {
+    if (g.over || g.draw !== other(c)) return;
+    const st = aist(g, c);
+    const ev = st.evals.length ? st.evals[st.evals.length - 1] : 0;
+    // 동등한 엔드게임이거나 크게 불리하면 받아들임
+    if ((brain && brain.isEndgame(g.chess) && Math.abs(ev) <= 60) || ev <= -300) offerDraw(g, c);
+    else declineDraw(g, c);
+  }
+  function aiAfterGame(g, c) {
+    const st = aist(g, c);
+    const a = hub.get(g.p[c].uid.slice(3));
+    const uid = g.p[c].uid;
+    // 개인 확률에 따라 재대국을 받거나 나감 (연패로 쉬러 가는 중이면 나감)
+    st.stay = !g.over.aborted && Math.random() < a.rematch && !(a.offlineUntil > Date.now());
+    if (!st.stay) { later(st, rnd(2000, 6000), () => leaveGame(uid, g.id)); return; }
+    if (Math.random() < 0.3) later(st, rnd(2500, 6000), () => { if (games.has(g.id) && !g.left.has(other(c))) requestRematch(g, c); });
+    later(st, 25000, () => { if (games.has(g.id) && g.over) leaveGame(uid, g.id); });
+  }
+
   // ---------- 퀵 매치 ----------
   function matchTick() {
-    if (queue.size < 2) return;
+    if (queue.size < 1) return;
     const now = Date.now();
     const q = [...queue.values()].sort((a, b) => a.since - b.since);
     const used = new Set();
@@ -264,6 +444,21 @@ function attachOnline(httpServer, store) {
       const [white, black] = Math.random() < 0.5 ? [a, best.b] : [best.b, a];
       startGame({ kind: 'quick', tc: a.tc, rated: true, white, black });
     }
+    // 사람이 없으면 AI 투입 (기획서 '퀵 매치 상대 찾기'):
+    //   5~15초: 3~12초 중 무작위 시점에 ±100 이내 AI / 15초 이후: ±200 이내 AI 즉시
+    if (!hub || !brain || hub.failed) return;
+    for (const e of q) {
+      if (used.has(e.uid) || !queue.has(e.uid)) continue;
+      const w = now - e.since;
+      const range = w >= 15000 ? 200 : w >= e.aiAfter ? 100 : 0;
+      if (!range) continue;
+      const a = hub.pickForMatch(e.mode, e.rating, range);
+      if (!a) continue;
+      queue.delete(e.uid);
+      const ap = hub.player(a.id, e.mode);
+      const [white, black] = Math.random() < 0.5 ? [e, ap] : [ap, e];
+      startGame({ kind: 'quick', tc: e.tc, rated: true, white, black });
+    }
   }
   const matchTimer = setInterval(matchTick, 400);
 
@@ -271,8 +466,7 @@ function attachOnline(httpServer, store) {
   function roomInfo(r, uid = null) {
     return {
       id: r.id, name: r.name, tc: r.tc, mode: r.mode, rated: r.rated, color: r.color, locked: !!r.pw, state: r.state,
-      host: { nick: r.host.nick, rating: r.host.rating, provisional: r.host.provisional },
-      guest: r.guest ? { nick: r.guest.nick, rating: r.guest.rating, provisional: r.guest.provisional } : null,
+      host: pub(r.host), guest: r.guest ? pub(r.guest) : null,
       startsIn: r.startsAt ? Math.max(0, r.startsAt - Date.now()) : null,
       youAreHost: uid ? r.host.uid === uid : undefined, gameId: r.gameId || null,
     };
@@ -365,7 +559,7 @@ function attachOnline(httpServer, store) {
       if (b) return ack(cb, { error: 'busy', message: b });
       const p = await loadPlayer(uid, TIMES[tc][2]);
       if (busy(u)) return ack(cb, { error: 'busy', message: busy(u) });
-      queue.set(uid, { ...p, tc, mode: TIMES[tc][2], since: Date.now() });
+      queue.set(uid, { ...p, tc, mode: TIMES[tc][2], since: Date.now(), aiAfter: env('CJ_AI_AFTER_MS', 0) || rnd(3000, 12000) });
       socket.leave('lobby');
       ack(cb, { ok: true, tc });
       matchTick();
@@ -417,36 +611,7 @@ function attachOnline(httpServer, store) {
     on('game:move', ({ id, uci, ply }, cb) => {
       const x = myGame(id);
       if (!x) return ack(cb, { error: 'no_game' });
-      const { g, c } = x;
-      if (g.over) return ack(cb, { error: 'over', state: snapshot(g, uid) });
-      if (g.chess.turn() !== c || ply !== g.uci.length) return ack(cb, { error: 'turn', state: snapshot(g, uid) });
-      uci = String(uci || '');
-      const now = Date.now();
-      let elapsed = 0;
-      if (g.running === c) {
-        elapsed = Math.max(0, now - g.stamp - lagOf(uid));   // 통신 지연은 최대 0.5초까지 빼 줌
-        if (g.ms[c] - elapsed <= 0) { flag(g, c); return ack(cb, { error: 'flag' }); }
-      }
-      let mv;
-      try { mv = g.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || undefined }); }
-      catch { return ack(cb, { error: 'illegal', state: snapshot(g, uid) }); }
-      if (g.running === c) g.ms[c] -= elapsed;
-      g.uci.push(mv.lan);
-      const n = g.uci.length;
-      g.first[c] = null;
-      if (n === 1) g.first.b = now + FIRST_MOVE_MS;
-      if (n === 2) { g.running = 'w'; g.stamp = now; }                    // 흑의 첫 수 뒤 백 시계부터
-      else if (n > 2) { g.ms[c] += g.inc; g.running = other(c); g.stamp = now; }
-      if (g.draw === other(c)) g.draw = null;                              // 수를 두면 상대의 무승부 제안은 거절
-      toGame(g, 'game:move', { uci: mv.lan, san: mv.san, ply: n, clock: clockState(g), draw: g.draw });
-      ack(cb, { ok: true });
-      const ch = g.chess;
-      if (ch.isCheckmate()) return finish(g, c, 'checkmate');
-      if (ch.isStalemate()) return finish(g, null, 'stalemate');
-      if (ch.isInsufficientMaterial()) return finish(g, null, 'insufficient');
-      if (ch.isThreefoldRepetition()) return finish(g, null, 'threefold');
-      if (ch.isDrawByFiftyMoves()) return finish(g, null, 'fifty');
-      schedule(g);
+      ack(cb, playMove(x.g, x.c, String(uci || ''), ply, uid));
     });
     on('game:resign', ({ id }, cb) => {
       const x = myGame(id);
@@ -457,30 +622,17 @@ function attachOnline(httpServer, store) {
     on('game:draw', ({ id }, cb) => {
       const x = myGame(id);
       if (!x || x.g.over) return ack(cb, { error: 'no_game' });
-      const { g, c } = x;
-      if (g.uci.length < 2) return ack(cb, { error: 'early', message: '양쪽이 첫 수를 둔 뒤에 제안할 수 있어요' });
-      if (g.draw === other(c)) { finish(g, null, 'agreement'); return ack(cb, { ok: true, accepted: true }); }
-      if (g.draw === c) return ack(cb, { ok: true, pending: true });
-      g.draw = c;
-      toGame(g, 'game:draw', { by: c });
-      ack(cb, { ok: true });
+      ack(cb, offerDraw(x.g, x.c));
     });
     on('game:draw:decline', ({ id }, cb) => {
       const x = myGame(id);
       if (!x || x.g.over || x.g.draw !== other(x.c)) return ack(cb, { error: 'no_offer' });
-      x.g.draw = null;
-      toGame(x.g, 'game:draw:declined', { by: x.c });
-      ack(cb, { ok: true });
+      ack(cb, declineDraw(x.g, x.c));
     });
     on('game:rematch', async ({ id }, cb) => {
       const x = myGame(id);
       if (!x || !x.g.over) return ack(cb, { error: 'no_game' });
-      const { g, c } = x;
-      if (g.left.has(other(c))) return ack(cb, { error: 'left', message: '상대가 이미 나갔어요' });
-      g.rematch.add(c);
-      if (g.rematch.size < 2) { toGame(g, 'game:rematch', { by: c }); return ack(cb, { ok: true, waiting: true }); }
-      ack(cb, { ok: true });
-      await rematch(g);
+      ack(cb, await requestRematch(x.g, x.c));
     });
     on('game:rematch:cancel', ({ id }, cb) => {
       const x = myGame(id);
@@ -529,10 +681,28 @@ function attachOnline(httpServer, store) {
     }
   }, 60e3);
 
+  // 순위표: 사람과 AI를 함께, 해당 모드 10판 이상(배치 끝)만
+  function leaderboard(mode, myUid = null) {
+    const now = Date.now();
+    const list = [];
+    for (const [uid, h] of humans) {
+      const r = h.ratings && h.ratings[mode];
+      if (r && r.games >= PROVISIONAL_GAMES) list.push({ nick: h.nick, country: h.country, avatar: h.avatar, rating: r.rating, games: r.games, online: !!(userOf(uid) && userOf(uid).sockets.size), me: uid === myUid });
+    }
+    if (hub) list.push(...hub.entries(mode).filter((e) => e.games >= PROVISIONAL_GAMES).map((e) => ({ ...e, me: false })));   // 배치(첫 10판)가 끝난 사람만
+    list.sort((a, b) => b.rating - a.rating || b.games - a.games);
+    const top = list.slice(0, 100).map((e, i) => ({ rank: i + 1, ...e }));
+    const mi = list.findIndex((e) => e.me);
+    return { mode, entries: top, me: mi >= 0 ? { rank: mi + 1, rating: list[mi].rating } : null, total: list.length, online: onlineCount(now) };
+  }
+  function onlineCount(now = Date.now()) {
+    return [...users.values()].filter((u) => u.sockets.size).length + (hub ? hub.onlineCount(now) : 0);
+  }
+
   return {
-    io,
-    stats: () => ({ online: [...users.values()].filter((u) => u.sockets.size).length, queue: queue.size, rooms: rooms.size, games: [...games.values()].filter((g) => !g.over).length }),
-    close() { clearInterval(matchTimer); clearInterval(sweep); io.close(); },
+    io, leaderboard, onlineCount,
+    stats: () => ({ online: [...users.values()].filter((u) => u.sockets.size).length, queue: queue.size, rooms: rooms.size, games: [...games.values()].filter((g) => !g.over).length, aiBusy: hub ? hub.busy.size : 0 }),
+    close() { clearInterval(matchTimer); clearInterval(sweep); io.close(); if (engines) engines.close(); if (hub) hub.close(); },
   };
 }
 

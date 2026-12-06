@@ -54,6 +54,17 @@ function checkName(raw) {
   return { ok: true, name, key };
 }
 const namePath = (key) => `nicknames/n_${key}`;
+// 국기: 브라우저 언어(예: ko-KR)에서 나라를 읽음. 없으면 Accept-Language, 그래도 없으면 KR
+const LANG_COUNTRY = { ko: 'KR', ja: 'JP', zh: 'CN', de: 'DE', fr: 'FR', es: 'ES', it: 'IT', pl: 'PL', pt: 'BR', nl: 'NL', sv: 'SE', tr: 'TR', uk: 'UA', vi: 'VN', ru: 'RU', en: 'US' };
+function countryFrom(body, req) {
+  const c = String((body && body.country) || '').toUpperCase();
+  if (/^[A-Z]{2}$/.test(c)) return c;
+  const al = String(req.get('accept-language') || '').split(',')[0].trim();
+  const m = al.match(/^([a-z]{2})(?:-([A-Z]{2}))?/i);
+  if (m && m[2]) return m[2].toUpperCase();
+  if (m && LANG_COUNTRY[m[1].toLowerCase()]) return LANG_COUNTRY[m[1].toLowerCase()];
+  return 'KR';
+}
 
 function newRatings(r, now) {
   const o = {};
@@ -76,7 +87,7 @@ function publicProfile(u, now = Date.now()) {
     const before = h.filter((p) => p.t < since).pop();
     history[m] = before ? [{ t: since, r: before.r }, ...inside] : inside;
   }
-  return { nickname: u.nickname, joinedAt: u.createdAt, level: u.level, ratings, history, badges: u.badges || [] };
+  return { nickname: u.nickname, joinedAt: u.createdAt, level: u.level, country: u.country || null, avatar: u.avatar || null, ratings, history, badges: u.badges || [] };
 }
 
 // 아주 단순한 IP별 횟수 제한 (닉네임 확인·가입·코드 입력을 마구 시도하지 못하게)
@@ -104,7 +115,7 @@ async function findByDeviceKey(store, key) {
   return u ? { uid: dk.uid, user: u } : null;
 }
 
-function accountsRouter(store) {
+function accountsRouter(store, { hub = null } = {}) {
   const r = express.Router();
   r.use(express.json({ limit: '8kb' }));
 
@@ -137,7 +148,7 @@ function accountsRouter(store) {
     if (!level || !Number.isInteger(Number(req.body.level))) return bad(res, 400, 'bad_level', '실력 단계를 골라 주세요');
     const uid = newUid(), key = newDeviceKey(), code = newResumeCode(), now = Date.now();
     const { ratings, history } = newRatings(level.rating, now);
-    const user = { nickname: c.name, nameKey: c.key, level: level.id, startRating: level.rating, createdAt: now, lastSeen: now, ratings, history, resumeCode: code, badges: [], devices: 1 };
+    const user = { nickname: c.name, nameKey: c.key, level: level.id, startRating: level.rating, createdAt: now, lastSeen: now, ratings, history, resumeCode: code, badges: [], devices: 1, country: countryFrom(req.body, req), avatar: null };
     try {
       await store.tx(async (t) => {
         if (await t.get(namePath(c.key))) { const e = new Error('taken'); e.code = 'taken'; throw e; }
@@ -159,7 +170,8 @@ function accountsRouter(store) {
     const a = await auth(req);
     if (!a) return bad(res, 401, 'no_account', '이 기기에 저장된 계정을 찾지 못했어요');
     const now = Date.now();
-    if (now - (a.user.lastSeen || 0) > 3600e3) store.tx(async (t) => { t.update(`users/${a.uid}`, { lastSeen: now }); }).catch(() => {});
+    if (!a.user.country) a.user.country = countryFrom(null, req);   // 3단계에 가입한 계정에 국기 채우기
+    if (now - (a.user.lastSeen || 0) > 3600e3 || !a.user.lastCountry) store.tx(async (t) => { t.update(`users/${a.uid}`, { lastSeen: now, country: a.user.country, lastCountry: true }); }).catch(() => {});
     res.json({ profile: publicProfile(a.user, now) });
   }));
 
@@ -206,9 +218,12 @@ function accountsRouter(store) {
     const c = checkName(req.params.name);
     if (!c.key) return bad(res, 404, 'no_player', '그런 플레이어가 없어요');
     const n = await store.get(namePath(c.key));
-    const u = n && n.uid && await store.get(`users/${n.uid}`);
-    if (!u) return bad(res, 404, 'no_player', '그런 플레이어가 없어요');
-    res.json({ profile: publicProfile(u) });
+    let p = null;
+    if (n && n.ai && hub) p = hub.profile(n.ai);
+    else if (n && n.uid) { const u = await store.get(`users/${n.uid}`); if (u) p = publicProfile(u); }
+    if (!p) return bad(res, 404, 'no_player', '그런 플레이어가 없어요');
+    delete p.level;   // 시작 실력은 본인 프로필에서만
+    res.json({ profile: p });
   }));
 
   r.use((req, res) => bad(res, 404, 'not_found', '찾을 수 없어요'));
