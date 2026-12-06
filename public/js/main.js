@@ -7,6 +7,7 @@ import { BOTS, STYLE_NAMES, chooseBotMove, thinkTime, botAcceptsDraw, isEndgame 
 import { sfx, unlockAudio, setSound, soundOn } from './sound.js';
 import { initAccount, myName, me, modeOf, ratingText, userAvatar, flagEl, renderSettingsAccount, openProfile, updateProfile, __account } from './account.js';
 import { SCENES } from './scenes/index.js';
+import { analyzeGame, CLS, CLS_ORDER, winP, evalText } from './review.js';
 import { initOnline, connectOnline, openLobby, startQuick, net, setProfileUpdater, MODE_KO, inRoom, backToRoom, leaveRoomToLobby, disconnectOnline } from './online.js';
 
 const $ = (s) => document.querySelector(s);
@@ -526,6 +527,95 @@ function renderAll({ animate = null, pendingFrom = null, pendingTo = null } = {}
   renderMoves();
   renderStatus();
   renderButtons();
+  renderReview();
+}
+
+// ---------------- 복기 (끝난 대국을 엔진으로 되짚어 보기) ----------------
+function startReview() {
+  if (!G || !G.over) return;
+  $('#modal-end').hidden = true;
+  if (G.review) { G.review.open = true; renderAll({ animate: null }); return; }
+  const g0 = G, rv = G.review = { open: true, res: null };
+  if (G.viewPly === null && G.game.history().length) G.viewPly = 0;   // 처음 국면부터 한 수씩
+  renderAll({ animate: null });
+  engine.stop();
+  analyzeGame(engine, G.startFen, G.game.history(), {
+    depth: 12,
+    alive: () => G === g0 && g0.review === rv,
+    onStep: (r) => { if (G === g0 && g0.review === rv) { rv.res = r; renderMoves(); renderReview(); } },
+  }).catch((e) => { console.error(e); toast('복기 분석 중 오류가 났어요'); });
+}
+function closeReview() { if (G && G.review) { G.review.open = false; V.setHint(null); renderAll({ animate: null }); } }
+$('#btn-review').addEventListener('click', startReview);
+$('#btn-review2').addEventListener('click', startReview);
+$('#rv-close').addEventListener('click', closeReview);
+$('#rv-graph').addEventListener('click', (e) => {
+  if (!G || !G.review) return;
+  const r = e.currentTarget.getBoundingClientRect(), n = G.game.history().length;
+  viewPly(Math.round((e.clientX - r.left) / r.width * n));
+});
+
+function renderReview() {
+  const box = $('#review'), bar = $('#evalbar');
+  const rv = G && G.review;
+  if (!rv || !rv.open) { box.hidden = true; bar.hidden = true; $('#btn-review2').textContent = '복기'; return; }
+  box.hidden = false; bar.hidden = false;
+  const res = rv.res, n = G.game.history().length, cur = G.viewPly === null ? n : G.viewPly;
+  const hist = G.game.history({ verbose: true });
+  $('#rv-prog').textContent = !res ? '엔진 준비 중…' : res.finished ? '' : `분석 중 ${Math.round(res.done / (n + 1) * 100)}%`;
+  // 정확도
+  const wName = G.my === 'w' ? myName() : G.bot.name, bName = G.my === 'b' ? myName() : G.bot.name;
+  const acc = $('#rv-acc'); acc.innerHTML = '';
+  for (const [c, nm] of [['w', wName], ['b', bName]]) {
+    const d = document.createElement('div'); d.className = 'rv-side ' + c;
+    const a = res && res.finished && res.acc[c] !== null ? res.acc[c].toFixed(1) : '…';
+    d.innerHTML = '<span class="rv-dot"></span><span class="rv-name"></span><b class="rv-pct"></b>';
+    d.querySelector('.rv-name').textContent = nm; d.querySelector('.rv-pct').textContent = a === '…' ? a : a + '%';
+    d.title = '정확도'; acc.appendChild(d);
+  }
+  // 평가 그래프 (백이 유리할수록 흰 영역이 위로)
+  const cv = $('#rv-graph'), c = cv.getContext('2d'), W = cv.width, H = cv.height;
+  c.fillStyle = '#2b2622'; c.fillRect(0, 0, W, H);
+  if (res) {
+    const xs = (i) => (n ? i / n : 0) * W, ys = (i) => H - winP(res.evals[i] ?? 0) / 100 * H;
+    c.beginPath(); c.moveTo(0, H);
+    for (let i = 0; i <= n; i++) { if (res.evals[i] === null) break; c.lineTo(xs(i), ys(i)); }
+    const last = Math.min(n, res.done - 1); c.lineTo(xs(Math.max(0, last)), H); c.closePath();
+    c.fillStyle = '#ece8e2'; c.fill();
+    c.strokeStyle = 'rgba(255,255,255,0.18)'; c.beginPath(); c.moveTo(0, H / 2); c.lineTo(W, H / 2); c.stroke();
+    res.cls.forEach((k, j) => { if (k === 'mistake' || k === 'blunder' || k === 'inacc') { c.fillStyle = CLS[k].color; c.beginPath(); c.arc(xs(j + 1), ys(j + 1), 4.5, 0, 7); c.fill(); } });
+  }
+  c.strokeStyle = '#e2b15b'; c.lineWidth = 2; const cx = n ? cur / n * W : 0; c.beginPath(); c.moveTo(cx, 0); c.lineTo(cx, H); c.stroke();
+  // 지금 수에 대한 한 줄 평
+  const cm = $('#rv-comment'); cm.innerHTML = '';
+  const ev = res && res.evals[cur] !== null && res.evals[cur] !== undefined ? res.evals[cur] : null;
+  const line = (html) => { const d = document.createElement('div'); d.innerHTML = html; cm.appendChild(d); };
+  const esc = (t) => String(t).replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+  if (cur === 0) line(`<span class="rv-tag">시작 국면</span> 평가 <b>${evalText(ev)}</b>`);
+  else {
+    const m = hist[cur - 1], k = res && res.cls[cur - 1];
+    const no = Math.floor((cur - 1) / 2) + 1 + (m.color === 'w' ? '.' : '…');
+    line(`<b>${no} ${esc(m.san)}</b> ${k ? `<span class="rv-tag" style="background:${CLS[k].color}">${CLS[k].sym ? CLS[k].sym + ' ' : ''}${CLS[k].ko}</span>` : '<span class="rv-tag">분석 중</span>'} 평가 <b>${evalText(ev)}</b>`);
+    if (k && k !== 'best' && k !== 'book' && res.bestSan[cur - 1]) line(`<span class="rv-muted">최선은</span> <b>${esc(res.bestSan[cur - 1])}</b>`);
+  }
+  if (res && res.bestSan[cur] && cur < n + 1 && !(cur === n && G.over)) line(`<span class="rv-muted">여기서 최선 수 (초록 화살표)</span> <b>${esc(res.bestSan[cur])}</b>`);
+  if (res && res.best[cur] && cur < n) V.setHint(res.best[cur].slice(0, 2), res.best[cur].slice(2, 4)); else V.setHint(null);
+  // 등급 개수
+  const ct = $('#rv-counts'); ct.innerHTML = '';
+  if (res && res.finished) {
+    for (const k of CLS_ORDER) {
+      if (!res.counts.w[k] && !res.counts.b[k]) continue;
+      const r = document.createElement('div'); r.className = 'rv-crow';
+      r.innerHTML = `<span>${res.counts.w[k]}</span><span class="rv-cname" style="color:${CLS[k].color}">${CLS[k].sym ? CLS[k].sym + ' ' : ''}${CLS[k].ko}</span><span>${res.counts.b[k]}</span>`;
+      ct.appendChild(r);
+    }
+  }
+  // 평가 막대 (판 왼쪽): 아래쪽 색 기준으로 채움
+  const p = winP(ev ?? 0), bottomWhite = board.orientation !== 'b';
+  bar.querySelector('.eb-fill').style.height = (bottomWhite ? p : 100 - p) + '%';
+  bar.classList.toggle('flip', !bottomWhite);
+  bar.querySelector('.eb-txt').textContent = evalText(ev);
+  $('#btn-review2').textContent = '복기 ✓';
 }
 
 function capturedInfo(g) {
@@ -600,6 +690,8 @@ function renderMoves() {
       if (j < hist.length) {
         d.className = 'mv' + (j + 1 === cur ? ' cur' : '');
         d.textContent = hist[j];
+        const k = G.review && G.review.open && G.review.res && G.review.res.cls[j];
+        if (k && k !== 'good' && k !== 'great' && k !== 'book') { const t = document.createElement('i'); t.className = 'mv-cls'; t.style.color = CLS[k].color; t.textContent = CLS[k].sym || '•'; t.title = CLS[k].ko; d.appendChild(t); }
         d.addEventListener('click', () => viewPly(j + 1));
       }
       box.appendChild(d);

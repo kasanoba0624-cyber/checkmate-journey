@@ -189,6 +189,7 @@
         <div class="phone-status"><span>9:41</span><span class="ps-app">체스</span><span>LTE ▂▄▆ 87%</span></div>
         <div class="player-bar" id="bar-top"></div>
         <div class="board-wrap">
+          <div class="evalbar" id="evalbar" hidden><div class="eb-fill"></div><span class="eb-txt"></span></div>
           <div id="board"></div>
           <div class="banner" id="banner" hidden></div>
         </div>
@@ -202,6 +203,13 @@
           <button class="view-btn" id="btn-view" title="3D/2D 전환 (V)">2D</button>
           <button class="view-btn phone-btn" id="btn-phone" title="폰을 탁자에 내려놓고 주위를 둘러봄">폰 놓기</button>
           <button class="icon-btn" id="btn-settings" aria-label="설정">⚙</button>
+        </div>
+        <div class="review" id="review" hidden>
+          <div class="rv-head"><b>복기</b><span class="rv-prog" id="rv-prog"></span><button class="link-btn" id="rv-close">닫기</button></div>
+          <div class="rv-acc" id="rv-acc"></div>
+          <canvas class="rv-graph" id="rv-graph" width="512" height="120"></canvas>
+          <div class="rv-comment" id="rv-comment"></div>
+          <div class="rv-counts" id="rv-counts"></div>
         </div>
         <div class="moves" id="moves"></div>
         <div class="nav-row">
@@ -220,6 +228,7 @@
         <div class="action-row" id="actions-over" hidden>
           <button class="act-btn" id="btn-rematch2">재대국</button>
           <button class="act-btn" id="btn-newbot2">새 상대</button>
+          <button class="act-btn" id="btn-review2">복기</button>
           <button class="act-btn" id="btn-pgn2">기보 보기</button>
           <button class="act-btn" id="btn-flip2">판 뒤집기</button>
           <button class="act-btn" id="btn-exit2">나가기</button>
@@ -239,6 +248,7 @@
       <div class="end-buttons">
         <button class="primary-btn" id="btn-rematch">재대국</button>
         <button class="ghost-btn" id="btn-newbot">새 상대</button>
+        <button class="ghost-btn" id="btn-review">복기</button>
         <button class="ghost-btn" id="btn-pgn">기보 보기</button>
         <button class="ghost-btn" id="btn-exit">나가기</button>
       </div>
