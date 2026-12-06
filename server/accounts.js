@@ -117,6 +117,7 @@ async function findByDeviceKey(store, key) {
 
 function accountsRouter(store, { hub = null } = {}) {
   const r = express.Router();
+  r.hooks = {};   // 온라인 서버가 채움: beforeReset(uid) → 막을 이유 | null, afterReset(uid)
   r.use(express.json({ limit: '8kb' }));
 
   const bad = (res, code, error, message) => res.status(code).json({ error, message });
@@ -211,6 +212,28 @@ function accountsRouter(store, { hub = null } = {}) {
     });
     if (!user) return bad(res, 404, 'no_code', '맞는 이어하기 코드가 없어요');
     res.json({ deviceKey: key, profile: publicProfile(user) });
+  }));
+
+  // 계정 초기화: 닉네임·레이팅·기록·이어하기 코드를 지우고 처음 화면부터 다시 (되돌릴 수 없음)
+  r.post('/me/reset', limiter(10, 10 * 60e3), wrap(async (req, res) => {
+    const h = req.get('authorization') || '';
+    const key = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
+    const a = await findByDeviceKey(store, key);
+    if (!a) return bad(res, 401, 'no_account', '이 기기에 저장된 계정을 찾지 못했어요');
+    if (String((req.body && req.body.nickname) || '').normalize('NFC').trim().toLowerCase() !== a.user.nameKey) return bad(res, 400, 'confirm', '닉네임이 맞지 않아요');
+    const busy = r.hooks.beforeReset ? r.hooks.beforeReset(a.uid) : null;
+    if (busy) return bad(res, 409, 'busy', busy);
+    await store.tx(async (t) => {
+      const u = await t.get(`users/${a.uid}`);
+      const nk = u && (await t.get(namePath(u.nameKey)));
+      if (!u) return;
+      t.delete(`users/${a.uid}`);
+      if (nk && nk.uid === a.uid) t.delete(namePath(u.nameKey));   // 닉네임을 다시 쓸 수 있게
+      if (u.resumeCode) t.delete(`resumeCodes/${u.resumeCode}`);
+      t.delete(`deviceKeys/${sha(key)}`);   // 다른 기기의 키는 계정이 없어져 자동으로 쓸 수 없게 됨
+    });
+    if (r.hooks.afterReset) r.hooks.afterReset(a.uid);
+    res.json({ ok: true });
   }));
 
   // 다른 사람 프로필

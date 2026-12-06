@@ -425,3 +425,20 @@ $('#sa-new').addEventListener('click', async () => {
 export const __account = { api, get profile() { return profile; }, get online() { return online; } };
 
 $('#pf-back').addEventListener('click', () => ui.show(profileBack));
+
+// ---------- 계정 초기화 ----------
+$('#sa-reset').addEventListener('click', async () => {
+  if (!profile) return;
+  if (!(await ui.confirm('계정을 초기화하면 닉네임, 세 모드 레이팅과 기록, 이어하기 코드가 모두 지워지고 처음 화면부터 다시 시작합니다. 되돌릴 수 없습니다. 계속할까요?'))) return;
+  const typed = await ui.prompt(`확인을 위해 닉네임 '${profile.nickname}'을(를) 입력해 주세요`);
+  if (typed == null) return;
+  if (typed.trim().toLowerCase() !== profile.nickname.toLowerCase()) { ui.toast('닉네임이 맞지 않아 초기화하지 않았습니다'); return; }
+  const r = await api('POST', '/me/reset', { nickname: typed.trim() });
+  if (r.status !== 200) { ui.toast(r.message || '초기화하지 못했어요'); return; }
+  ls.del(KEY); ls.del(CACHE);
+  profile = null; online = false; codeCache = null;
+  renderHomeUser();
+  ui.onReset && ui.onReset();
+  $('#wel-name').value = ''; setNameOk(false); setNameMsg('2~12자, 한글·영문·숫자와 _ . - 를 쓸 수 있어요');
+  openWelcome('계정을 초기화했습니다. 닉네임과 실력을 다시 골라 주세요.');
+});

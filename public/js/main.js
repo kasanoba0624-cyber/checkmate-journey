@@ -6,7 +6,7 @@ import { ChessClock, fmtClock } from './clock.js';
 import { BOTS, STYLE_NAMES, chooseBotMove, thinkTime, botAcceptsDraw, isEndgame } from './bots.js';
 import { sfx, unlockAudio, setSound, soundOn } from './sound.js';
 import { initAccount, myName, me, modeOf, ratingText, userAvatar, flagEl, renderSettingsAccount, openProfile, updateProfile, __account } from './account.js';
-import { initOnline, connectOnline, openLobby, startQuick, net, setProfileUpdater, MODE_KO, inRoom, backToRoom, leaveRoomToLobby } from './online.js';
+import { initOnline, connectOnline, openLobby, startQuick, net, setProfileUpdater, MODE_KO, inRoom, backToRoom, leaveRoomToLobby, disconnectOnline } from './online.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -1084,4 +1084,8 @@ setProfileUpdater(updateProfile);
 $('#btn-online').addEventListener('click', () => { unlockAudio(); openLobby(); });
 
 // 계정 확인 후 홈으로 (처음이면 닉네임·실력 고르는 화면). 서버에 붙어 진행 중인 온라인 대국이 있으면 이어서
-initAccount({ show, toast, confirm: confirmBox, onReady: () => { show('home'); connectOnline(); } });
+initAccount({
+  show, toast, confirm: confirmBox, prompt: promptBox,
+  onReady: () => { show('home'); connectOnline(); },
+  onReset: () => { token++; engine.stop(); if (v3 && v3.ready) v3.cancelOpponent(); G = null; disconnectOnline(); $('#modal-settings').hidden = true; $('#modal-end').hidden = true; },
+});

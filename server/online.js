@@ -699,8 +699,23 @@ function attachOnline(httpServer, store, hub = null) {
     return [...users.values()].filter((u) => u.sockets.size).length + (hub ? hub.onlineCount(now) : 0);
   }
 
+  // 계정 초기화 전: 진행 중인 대국이 있으면 막고, 아니면 대기열·방·끝난 대국에서 빼고 접속을 끊음
+  function beforeReset(uid) {
+    const u = userOf(uid);
+    if (u && u.game) { const g = games.get(u.game); if (g && !g.over) return '진행 중인 온라인 대국이 끝난 뒤에 초기화할 수 있어요'; }
+    return null;
+  }
+  function afterReset(uid) {
+    queue.delete(uid);
+    leaveRoom(uid);
+    leaveGame(uid);
+    humans.delete(uid);
+    io.in('u:' + uid).disconnectSockets(true);
+    users.delete(uid);
+  }
+
   return {
-    io, leaderboard, onlineCount,
+    io, leaderboard, onlineCount, beforeReset, afterReset,
     stats: () => ({ online: [...users.values()].filter((u) => u.sockets.size).length, queue: queue.size, rooms: rooms.size, games: [...games.values()].filter((g) => !g.over).length, aiBusy: hub ? hub.busy.size : 0 }),
     close() { clearInterval(matchTimer); clearInterval(sweep); io.close(); if (engines) engines.close(); if (hub) hub.close(); },
   };

@@ -340,3 +340,10 @@ $('#rm-leave').addEventListener('click', async () => {
 export function inRoom() { return state.room; }
 export async function leaveRoomToLobby() { await ask('room:leave'); state.room = null; openLobby('rooms'); }
 export function backToRoom() { if (state.room) { renderRoom(); return true; } return false; }
+
+// 계정 초기화 뒤: 연결과 화면 상태를 처음으로
+export function disconnectOnline() {
+  if (sock) { sock.removeAllListeners(); sock.disconnect(); sock = null; }
+  state = { queue: null, room: null, lobby: false, rooms: [] };
+  hideSearching();
+}

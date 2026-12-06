@@ -50,7 +50,10 @@ app.get('/api/leaderboard', async (req, res) => {
   res.json(online ? online.leaderboard(mode, uid) : { mode, entries: [], me: null, online: 0 });
 });
 app.get('/api/online-count', (req, res) => res.json({ online: online ? online.onlineCount() : 0 }));
-app.use('/api', accountsRouter(store, { hub }));
+const accounts = accountsRouter(store, { hub });
+accounts.hooks.beforeReset = (uid) => (online ? online.beforeReset(uid) : null);
+accounts.hooks.afterReset = (uid) => { if (online) online.afterReset(uid); };
+app.use('/api', accounts);
 
 app.get('/vendor/flags.woff2', (req, res) => {   // 윈도우에서도 국기가 그림으로 보이게 (Twemoji 국기 글꼴)
   res.set('Cache-Control', 'public, max-age=604800');
