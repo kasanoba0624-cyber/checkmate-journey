@@ -99,6 +99,9 @@ export class View3D {
     boardMesh.receiveShadow = true; boardMesh.castShadow = true;
     this.boardGroup.add(boardMesh);
     this.boardY = 0.017; // 판 윗면 (기물 원점 높이)
+    // 기물 높이 (손끝이 닿을 기물 머리)
+    this.pieceH = {};
+    for (const [c, o] of Object.entries(this.src)) { const x = o.clone(); x.position.set(0, 0, 0); this.pieceH[c] = new THREE.Box3().setFromObject(x).max.y; }
     for (const o of Object.values(this.src)) o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
     boardMesh.traverse((m) => { if (m.isMesh) { m.receiveShadow = true; m.castShadow = true; } });
 
@@ -128,11 +131,13 @@ export class View3D {
 
     // 상대 의자와 캐릭터
     chair.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    chair.position.set(0, 0, 0.66); chair.rotation.y = Math.PI; // 등받이가 뒤(+z)로
+    chair.position.set(0, 0, 0.72); chair.rotation.y = Math.PI; // 등받이가 뒤(+z)로
     scene.add(chair);
     this.rig = new OpponentRig(rigScene, { color: '#5a8fd8' });
     scene.add(this.rig.root);
-    this.rig.sitAt(new THREE.Vector3(0, 0.56, 0.6), this.tableTop);
+    const bb = new THREE.Box3().setFromObject(boardMesh);
+    this.boardHalf = Math.max(Math.abs(bb.min.x), bb.max.x, Math.abs(bb.min.z), bb.max.z);
+    this.rig.sitAt(new THREE.Vector3(0, 0.56, 0.66), { top: this.tableTop, radius: 0.53, board: this.boardHalf });
 
     // 찻잔·주전자 (김이 오름)
     this.steamSources = [];
@@ -144,8 +149,8 @@ export class View3D {
       scene.add(c); return c;
     };
     addTea('tea_set_01_saucer_circular_03', 0.31, -0.3); addTea('tea_set_01_cup_small_01', 0.31, -0.3, 0.6);
-    addTea('tea_set_01_saucer_circular_04', 0.3, 0.33); addTea('tea_set_01_cup_small_02', 0.3, 0.33, 2.4);
-    this.steamSources.push(new THREE.Vector3(0.31, this.tableTop + 0.05, -0.3), new THREE.Vector3(0.3, this.tableTop + 0.05, 0.33));
+    addTea('tea_set_01_saucer_circular_04', 0.16, 0.42); addTea('tea_set_01_cup_small_02', 0.16, 0.42, 2.4); // 상대 몸 앞 (쉬는 손 자리와 겹치지 않게)
+    this.steamSources.push(new THREE.Vector3(0.31, this.tableTop + 0.05, -0.3), new THREE.Vector3(0.16, this.tableTop + 0.05, 0.42));
 
     // 펜던트 조명 (탁자 위)
     lamp.position.set(0, 2.95, 0.05); lamp.traverse((o) => { if (o.isMesh) o.castShadow = false; });
@@ -503,9 +508,13 @@ export class View3D {
   async opponentReach(from, to) {
     if (!this.ready || !this.active) return;
     const side = this.handSide(from);
-    const p = this.boardGroup.localToWorld(this.sqLocal(from, 0.075));
+    const piece = this.pieces.get(from);
+    // 손끝 높이: 기물 머리, 단 최소 6.8cm (손가락을 눕혀도 뒤 칸 킹 머리를 스치지 않는 높이 — 자동 검사로 확인)
+    const h = Math.max(piece ? this.pieceH[piece.code] + 0.004 : 0.06, 0.068);
+    const p = this.boardGroup.localToWorld(this.sqLocal(from, h)); // 손끝을 기물 머리에
     this.rig.unfollow('L'); this.rig.unfollow('R');
-    await this.rig.moveHand(side, p, 0.32);
+    await this.rig.moveHand(side, p, 0.32, true);
+    this.carryH = h;
     this.carry = { to, side };
   }
   handSide(sq) { const w = this.boardGroup.localToWorld(this.sqLocal(sq)); return w.x >= 0 ? 'R' : 'L'; }
@@ -514,13 +523,13 @@ export class View3D {
   async opponentFinish(pressClock) {
     const c = this.carry; this.carry = null;
     if (!c || !this.ready) return;
-    if (c.obj) this.rig.follow(c.side, c.obj, 0.075);
+    if (c.obj) this.rig.follow(c.side, c.obj, this.carryH || 0.06);
     await sleep(440);
     this.rig.unfollow(c.side);
     const rig = this.rig;
     if (pressClock && this.clockVisible) {
-      const btn = this.clock.buttons.far.g.getWorldPosition(new THREE.Vector3()); btn.y += 0.03;
-      await rig.moveHand('L', btn, 0.3);
+      const btn = this.clock.buttons.far.g.getWorldPosition(new THREE.Vector3()); btn.y += 0.012; // 손끝이 버튼 윗면에
+      await rig.moveHand('L', btn, 0.3, true);
       this.clock.press('far');
       await rig.moveHand('L', rig.hands.L.rest, 0.3);
       if (c.side === 'R') await rig.moveHand('R', rig.hands.R.rest, 0.25);
