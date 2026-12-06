@@ -70,9 +70,6 @@ function applyScene() {
   scr.style.setProperty('--bg2d', `url(/assets/bg2d/${id}.webp)`);
   scr.classList.toggle('train', id === 'train');
   $('#btn-view').hidden = !def.view3d;
-  if (id === 'train') {
-    import('./train2d.js').then(({ TrainView }) => { if (!trainView) trainView = new TrainView($('#train-bg')); if (curScene() === 'train') trainView.start(); });
-  } else if (trainView) trainView.stop();
   $('.ld-title').textContent = `${def.name}${/[가-힣]$/.test(def.name) && ((def.name.charCodeAt(def.name.length - 1) - 0xac00) % 28) ? '을' : '를'} 준비하는 중…`;
   if (def.view3d && v3 && v3.ready && (!v3.sceneDef || v3.sceneDef.id !== id)) {
     const ov = $('#loading3d'); ov.hidden = false; $('#ld-fill').style.width = '0%'; $('#ld-pct').textContent = '0%';
@@ -192,7 +189,7 @@ const board = new Board2D($('#board'), {
 
 // ---------------- 3D 화면 ----------------
 let v3 = null, v3Loading = null;
-const use3d = () => settings.view3d && v3 && v3.ready && v3.active;
+const use3d = () => settings.view3d && v3 && v3.ready && v3.active && !v3.phoneMode;
 const V = {
   setPosition(b, o) { board.setPosition(b, o); if (v3) v3.setPosition(b, o); },
   select(sq) { board.select(sq); if (v3 && v3.ready) v3.select(sq); },
@@ -212,6 +209,17 @@ function load3d() {
       onMove: (from, to, dropped) => humanMove(from, to, dropped),
       onIllegal: () => sfx.illegal(),
       isThinking: () => !!(G && G.thinking && !G.over),
+      // 기차 비즈니스석: 내려놓은 폰 화면에 그릴 내용 (지금 보이는 플레이어 줄·기보를 그대로)
+      phoneInfo: () => {
+        const bar = (el) => ({ name: (el.querySelector('.pb-name') || el).textContent.replace('생각 중…', '').trim(), clock: (el.querySelector('.clock') || {}).textContent || '', active: !!el.querySelector('.clock.run') });
+        return { top: bar($('#bar-top')), bottom: bar($('#bar-bottom')), moves: $('#phone-moves').textContent.replace(/(\d+\.)/g, ' $1 ').replace(/\s+/g, ' ').trim() };
+      },
+      lastMoverIsOpponent: () => !!(G && G.game.history().length && G.game.turn() === G.my),
+      onPhoneState: (down) => {
+        $('#scr-game').classList.toggle('phone-down', down);
+        $('#btn-phone').textContent = down ? '폰 들기' : '폰 놓기';
+        $('#phone-pickup').hidden = !down;
+      },
       clockInfo: () => {
         if (!G || !G.clock.timed) return null;
         const r = G.clock.running;
@@ -222,6 +230,7 @@ function load3d() {
     const first = sceneDef(curScene()).view3d ? curScene() : 'coffee';
     await v3.init(settings.quality, (k) => { $('#ld-fill').style.width = Math.round(k * 100) + '%'; $('#ld-pct').textContent = Math.round(k * 100) + '%'; }, first);
     v3.setActive(want3d());
+    v3.setPhoneRectGetter(() => $('.board-col').getBoundingClientRect());
     if (G) { v3.setOrientation(G.my); v3.setOpponentColor(G.bot.color[1]); v3.setClockVisible(G.clock.timed); renderAll({ animate: null }); }
     layout();
     if (sceneDef(curScene()).view3d && curScene() !== first) applyScene();
@@ -235,18 +244,27 @@ function applyViewMode() {
   const on3 = want3d();
   scr.classList.toggle('mode3d', on3);
   scr.classList.toggle('mode2d', !on3);
+  // 기차: 3D면 객실 속 손에 든 폰, 2D면 창가 그림 배경
+  const isTrain = curScene() === 'train';
+  scr.classList.toggle('phone3d', on3 && isTrain);
+  if (!(on3 && isTrain)) { scr.classList.remove('phone-down'); $('#phone-pickup').hidden = true; }
+  if (isTrain && !on3) import('./train2d.js').then(({ TrainView }) => { if (!trainView) trainView = new TrainView($('#train-bg')); if (curScene() === 'train' && !want3d()) trainView.start(); });
+  else if (trainView) trainView.stop();
   $('#btn-view').textContent = on3 ? '2D' : '3D';
   if (on3) { if (!v3) load3d(); else v3.setActive(true); }
   else if (v3) v3.setActive(false);
   layout();
 }
 function toggleView() {
-  if (!sceneDef(curScene()).view3d) return;   // 기차는 2D 전용
+  if (!sceneDef(curScene()).view3d) return;
   settings.view3d = !settings.view3d; store.set('view3d', settings.view3d);
   applyViewMode();
   if (G) renderAll({ animate: null }); // 보기만 바뀌고 대국 상태·시간은 그대로
 }
 $('#btn-view').addEventListener('click', toggleView);
+// 기차: 폰 내려놓기 / 다시 들기
+$('#btn-phone').addEventListener('click', () => { if (!v3 || !v3.phoneMode) return; if (v3.phoneDown) v3.pickPhoneUp(); else v3.putPhoneDown(); });
+$('#phone-pickup').addEventListener('click', () => { if (v3 && v3.phoneMode) v3.pickPhoneUp(); });
 
 let G = null; // 현재 대국 상태
 let token = 0; // 봇 계산 취소용
@@ -847,9 +865,10 @@ function layout() {
   if (portrait) bs = Math.min(W - pad, H - 2 * (bar + gap) - pad - 220);
   else { const side = short ? 230 : 280; bs = Math.min(H - 2 * (bar + gap) - pad, W - side - 16 - pad); }
   if ($('#scr-game').classList.contains('train')) bs -= 96;   // 휴대폰 테두리·상태줄·기보 줄 자리
+  if ($('#scr-game').classList.contains('phone3d')) bs = Math.floor(bs * 0.78);   // 손에 든 폰: 주위 객실이 보이게 조금 작게
   bs = Math.max(240, Math.floor(bs / 8) * 8);
   document.documentElement.style.setProperty('--bs', bs + 'px');
-  if (v3 && v3.ready) requestAnimationFrame(() => {
+  if (v3 && v3.ready && !v3.phoneMode) requestAnimationFrame(() => {
     const r = $('.board-col').getBoundingClientRect();
     // 위·아래 플레이어 줄을 뺀 가운데를 3D 판 자리로
     const bar = short ? 34 : 44;

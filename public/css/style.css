@@ -507,3 +507,18 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 #scr-game.train .phone-moves .pm-mv.cur { background: #4b4847; color: #fff; }
 #scr-game.train .side-col { background: rgba(28, 30, 32, .86); backdrop-filter: blur(8px); }
 @keyframes phone-sway { 0%, 100% { transform: translate(0, 0) rotate(0); } 30% { transform: translate(.6px, 1px) rotate(.08deg); } 60% { transform: translate(-.5px, .4px) rotate(-.06deg); } }
+
+/* ---------- 기차 3D: 객실 속 손에 든 폰 (화면은 DOM 앱, 몸체는 3D가 뒤에서 정확히 맞춤) ---------- */
+.phone-btn, .phone-pickup { display: none; }
+#scr-game.phone3d .phone-btn { display: inline-flex; align-items: center; font-size: 12px; padding: 0 8px; width: auto; white-space: nowrap; }
+#scr-game.phone3d #train-bg { display: none; }
+#scr-game.phone3d .game-layout { align-self: center; width: auto; height: auto; justify-content: center; padding: 0; pointer-events: none; }
+#scr-game.phone3d .board-col { flex: none; pointer-events: auto; justify-content: flex-start; border: 0; border-radius: 26px; box-shadow: none; animation: none; padding: 8px 10px 12px; transition: opacity .25s, transform .25s; }
+#scr-game.phone3d .board-wrap { flex: none; }
+#scr-game.phone3d #board { display: block; }
+#scr-game.phone3d .player-bar { align-self: stretch; min-width: 0; padding: 0; border-radius: 6px; background: #262421; backdrop-filter: none; }
+#scr-game.phone3d .side-col { pointer-events: auto; flex: none; width: 280px; transition: opacity .25s; }
+#scr-game.phone3d.phone-down .board-col { opacity: 0; pointer-events: none; transform: translateY(40px); }
+#scr-game.phone3d.phone-down .side-col { opacity: .0; pointer-events: none; }
+#scr-game.phone3d .phone-pickup:not([hidden]) { display: block; position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 6; background: rgba(20, 18, 16, .82); color: #fff; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 10px 20px; font-weight: 700; font-size: 15px; backdrop-filter: blur(6px); }
+#scr-game.phone3d .phone-pickup small { font-weight: 400; opacity: .7; }

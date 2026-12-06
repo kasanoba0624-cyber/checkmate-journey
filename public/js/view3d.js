@@ -7,6 +7,7 @@ import { OpponentRig } from './rig.js';
 import { Clock3D } from './clock3d.js';
 import { Kit, TABLE_TOP } from './scenes/kit.js';
 import { SCENES } from './scenes/index.js';
+import { Phone3D } from './phone3d.js';
 
 const S = 0.058;               // 칸 크기 (m)
 const FILES = 'abcdefgh';
@@ -161,6 +162,67 @@ export class View3D {
     if (built && built.rigColorHint) this.rig.mesh.material.envMapIntensity = built.rigColorHint;
     this.setClockVisible(this.clockWanted !== undefined ? this.clockWanted : true);
     this.envT = 0;
+    this.setPhoneMode(!!def.phone, built || {});
+  }
+
+  // ---------------- 휴대폰 모드 (기차 비즈니스석) ----------------
+  // 3D 판·상대는 숨기고, 내 자리 눈높이에서 주위를 자유롭게 둘러봄. 체스는 손에 든 폰(DOM 판)으로 둠
+  setPhoneMode(on, built) {
+    this.phoneMode = on;
+    this.boardGroup.visible = !on; this.rig.root.visible = !on;
+    if (!on) {
+      if (this.phone) { this.phone.group.removeFromParent(); }
+      if (this.phoneDown) { this.phoneDown = false; this.opts.onPhoneState?.(false); }
+      this.phoneAnim = null; this.resize(); return;
+    }
+    if (!this.phone) this.phone = new Phone3D();
+    if (!this.camera.parent) this.scene.add(this.camera);
+    this.eye = (built.eye || new THREE.Vector3(0, 1.2, 0)).clone();
+    this.rest = built.phoneRest || { pos: new THREE.Vector3(0, 0.75, 0.5), rotY: 0 };
+    this.fpHome = { yaw: 0, pitch: -0.12, fov: 55 };
+    this.fp = { ...this.fpHome }; this.fpGoal = { ...this.fpHome };
+    this.phoneDown = false; this.phoneAnim = null;
+    this.camera.add(this.phone.group);
+    this.resize();
+    this.drawPhone();
+  }
+  setPhoneRectGetter(fn) { this.phoneRect = fn; }
+  // 손에 든 폰 자세 (카메라 기준): 화면이 DOM 앱 화면과 딱 겹치게
+  heldPose() {
+    const el = this.renderer.domElement, vw = el.clientWidth || innerWidth, vh = el.clientHeight || innerHeight;
+    let r = this.phoneRect && this.phoneRect();
+    if (!r || r.width < 10) r = { left: vw * 0.32 - vh * 0.26, top: vh * 0.07, width: vh * 0.52, height: vh * 0.86 };
+    this.phone.setAspect(r.width / r.height);
+    const tf = 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+    const d = this.phone.screenH / (r.height / vh * tf);
+    const m = d * tf / vh;
+    const pos = new THREE.Vector3((r.left + r.width / 2 - vw / 2) * m, -(r.top + r.height / 2 - vh / 2) * m, -d - 0.0047);
+    return { pos, quat: new THREE.Quaternion() };
+  }
+  restPose() {
+    const q2 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.rest.rotY).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2));
+    return { pos: this.rest.pos.clone(), quat: q2 };
+  }
+  putPhoneDown() {
+    if (!this.phoneMode || this.phoneDown || this.phoneAnim) return;
+    const g = this.phone.group; g.updateMatrixWorld(true);
+    const from = { pos: g.getWorldPosition(new THREE.Vector3()), quat: g.getWorldQuaternion(new THREE.Quaternion()) };
+    this.scene.attach(g);
+    this.phoneDown = true; this.opts.onPhoneState?.(true);
+    this.drawPhone();
+    this.phoneAnim = { t: 0, dur: 0.65, from, to: () => this.restPose(), done: () => { this.phoneAnim = null; } };
+  }
+  pickPhoneUp() {
+    if (!this.phoneMode || !this.phoneDown || this.phoneAnim) return;
+    const g = this.phone.group;
+    const from = { pos: g.position.clone(), quat: g.quaternion.clone() };
+    this.notice = null;
+    this.phoneAnim = { t: 0, dur: 0.55, from, to: () => { const h = this.heldPose(); if (!h) return this.restPose(); this.camera.updateMatrixWorld(true); return { pos: h.pos.clone().applyMatrix4(this.camera.matrixWorld), quat: this.camera.getWorldQuaternion(new THREE.Quaternion()) }; },
+      done: () => { this.phoneAnim = null; this.camera.attach(g); this.phoneDown = false; this.opts.onPhoneState?.(false); } };
+  }
+  drawPhone() {
+    if (!this.phone || !this.phoneMode) return;
+    this.phone.draw({ board: this.lastBoard || [], orientation: this.orientation, lastMove: this.lastMove, check: this.check, info: this.opts.phoneInfo?.() || {}, notice: this.notice });
   }
 
   setActive(on) {
@@ -179,7 +241,8 @@ export class View3D {
     this.renderer.domElement.style.width = w + 'px'; this.renderer.domElement.style.height = h + 'px';
     const cam = this.camera; cam.aspect = w / h;
     const R = this.region;
-    if (R && R.width > 0) {
+    if (this.phoneMode) { cam.clearViewOffset(); cam.fov = this.fp ? this.fp.fov : 55; }
+    else if (R && R.width > 0) {
       // 영역 중심이 화면 중심이 되도록 view offset
       const cx = R.left + R.width / 2, cy = R.top + R.height / 2;
       cam.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
@@ -230,7 +293,14 @@ export class View3D {
 
   // board: chess.js board(), animate: [[from,to],...]
   setPosition(board, { lastMove = null, check = null, animate = null } = {}) {
+    this.lastBoard = board;
     if (!this.ready) { this.pending = { board, lastMove, check, animate }; return; }
+    if (this.phoneMode) {
+      this.lastMove = lastMove; this.check = check;
+      // 내려놓은 폰에 상대 수 알림: 화면이 켜지고 부르르 떨림
+      if (this.phoneDown && animate && animate.length && this.opts.lastMoverIsOpponent?.()) { this.notice = '상대가 수를 두었어요'; this.buzz = 0.7; }
+      this.drawPhone();
+    }
     const next = new Map();
     for (const row of board) for (const s of row) if (s) next.set(s.square, s.color + s.type.toUpperCase());
     const moved = [];
@@ -349,8 +419,8 @@ export class View3D {
     window.addEventListener('pointermove', (e) => this.onMove(e));
     window.addEventListener('pointerup', (e) => this.onUp(e));
     window.addEventListener('pointercancel', (e) => this.onUp(e, true));
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this.camGoal.dist = clamp(this.camGoal.dist * (1 + Math.sign(e.deltaY) * 0.08), 0.55, 1.3); }, { passive: false });
-    el.addEventListener('dblclick', () => { this.camGoal = { ...this.camHome }; });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.phoneMode) { this.fpGoal.fov = clamp(this.fpGoal.fov * (1 + Math.sign(e.deltaY) * 0.06), 30, 72); return; } this.camGoal.dist = clamp(this.camGoal.dist * (1 + Math.sign(e.deltaY) * 0.08), 0.55, 1.3); }, { passive: false });
+    el.addEventListener('dblclick', () => { if (this.phoneMode) this.fpGoal = { ...this.fpHome }; else this.camGoal = { ...this.camHome }; });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.style.touchAction = 'none';
   }
@@ -371,6 +441,17 @@ export class View3D {
   onDown(e) {
     if (!this.active) return;
     this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.phoneMode) {
+      if (this.ptrs.size === 2) { const [p1, p2] = [...this.ptrs.values()]; this.pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), fov: this.fpGoal.fov }; this.look = null; return; }
+      // 내려놓은 폰을 누르면 다시 집어 듦
+      if (this.phoneDown && !this.phoneAnim) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.ray.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), this.camera);
+        if (this.ray.intersectObject(this.phone.group, true).length) { this.pickPhoneUp(); return; }
+      }
+      this.look = { x: e.clientX, y: e.clientY, yaw: this.fpGoal.yaw, pitch: this.fpGoal.pitch, pid: e.pointerId };
+      return;
+    }
     if (this.ptrs.size === 2) { // 두 손가락: 확대·축소
       const [p1, p2] = [...this.ptrs.values()];
       this.pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), dist: this.camGoal.dist };
@@ -395,6 +476,16 @@ export class View3D {
 
   onMove(e) {
     if (this.ptrs.has(e.pointerId)) this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.phoneMode) {
+      if (this.pinch && this.ptrs.size === 2) { const [p1, p2] = [...this.ptrs.values()]; this.fpGoal.fov = clamp(this.pinch.fov * this.pinch.d / Math.max(20, Math.hypot(p1.x - p2.x, p1.y - p2.y)), 30, 72); return; }
+      const l = this.look;
+      if (l && e.pointerId === l.pid) {
+        const h = this.renderer.domElement.clientHeight || 600, k = this.fp.fov / 55;
+        this.fpGoal.yaw = clamp(l.yaw - (e.clientX - l.x) / h * 2.4 * k, -2.5, 2.5);
+        this.fpGoal.pitch = clamp(l.pitch - (e.clientY - l.y) / h * 2.0 * k, -1.25, 0.95);
+      }
+      return;
+    }
     if (this.pinch && this.ptrs.size === 2) {
       const [p1, p2] = [...this.ptrs.values()];
       const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
@@ -422,6 +513,7 @@ export class View3D {
   onUp(e, cancel = false) {
     this.ptrs.delete(e.pointerId);
     if (this.ptrs.size < 2) this.pinch = null;
+    if (this.phoneMode) { if (this.look && e.pointerId === this.look.pid) this.look = null; return; }
     const d = this.drag;
     if (d && e.pointerId === d.pid) {
       this.drag = null; this.hover = null;
@@ -439,6 +531,37 @@ export class View3D {
       return;
     }
     if (this.orbit && e.pointerId === this.orbit.pid) this.orbit = null;
+  }
+
+  framePhone(dt) {
+    const f = this.fp, g = this.fpGoal, s = 1 - Math.exp(-dt * 9);
+    f.yaw += (g.yaw - f.yaw) * s; f.pitch += (g.pitch - f.pitch) * s;
+    if (Math.abs(g.fov - f.fov) > 0.01) { f.fov += (g.fov - f.fov) * s; this.camera.fov = f.fov; this.camera.updateProjectionMatrix(); }
+    const cam = this.camera;
+    cam.position.copy(this.eye);
+    const dir = new THREE.Vector3(Math.sin(f.yaw) * Math.cos(f.pitch), Math.sin(f.pitch), Math.cos(f.yaw) * Math.cos(f.pitch));
+    cam.lookAt(cam.position.clone().add(dir));
+    // 배경 움직임 (기차 흔들림은 배경 쪽에서 카메라를 살짝 흔듦)
+    if (this.kit) { this.envT += dt; for (const fn of this.kit.updaters) fn(dt, this.envT, cam); }
+    cam.updateMatrixWorld(true);
+    const ph = this.phone, pg = ph.group;
+    if (this.phoneAnim) {
+      const a = this.phoneAnim; a.t += dt; const k = Math.min(1, a.t / a.dur), e = easeInOut(k);
+      const to = a.to();
+      if (pg.parent !== this.scene) this.scene.attach(pg);
+      pg.position.lerpVectors(a.from.pos, to.pos, e); pg.position.y += Math.sin(Math.PI * k) * 0.05;
+      pg.quaternion.slerpQuaternions(a.from.quat, to.quat, e);
+      if (k >= 1) a.done();
+    } else if (!this.phoneDown) {
+      const h = this.heldPose();
+      if (h) { pg.position.copy(h.pos); pg.quaternion.copy(h.quat); }
+    } else {
+      const r = this.restPose(); pg.position.copy(r.pos); pg.quaternion.copy(r.quat);
+      if (this.buzz > 0) { this.buzz -= dt; pg.position.x += Math.sin(this.envT * 90) * 0.0015; pg.rotation.z += Math.sin(this.envT * 70) * 0.01; }
+    }
+    // 내려놓았을 때 시계 숫자가 흐르도록 1초마다 화면을 다시 그림
+    if (this.phoneDown) { this.phoneT = (this.phoneT || 0) + dt; if (this.phoneT > 1) { this.phoneT = 0; this.drawPhone(); } }
+    this.renderer.render(this.scene, cam);
   }
 
   cancelDrag() { const d = this.drag; if (!d) return; this.drag = null; this.tween(d.obj, d.obj.position.clone(), this.sqLocal(d.from), 0.15, 0); }
@@ -516,6 +639,7 @@ export class View3D {
       if (k >= 1) { t.end = true; t.done?.(); }
     }
     this.tweens = this.tweens.filter((t) => !t.end);
+    if (this.phoneMode) { this.framePhone(dt); return; }
     // 카메라 (부드럽게 따라감)
     const c = this.cam, g = this.camGoal, s = 1 - Math.exp(-dt * 10);
     c.yaw += (g.yaw - c.yaw) * s; c.pitch += (g.pitch - c.pitch) * s; c.dist += (g.dist - c.dist) * s;

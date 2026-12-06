@@ -10,5 +10,5 @@ export const SCENES = [
   { id: 'forest', name: '숲속 나무 그루터기', sub: '맑은 아침 · 새소리', clock: false, view3d: true },
   { id: 'mountain', name: '안개 낀 산속 전망대', sub: '이른 아침 구름바다', clock: false, view3d: true },
   { id: 'paris', name: '파리 건물 발코니', sub: '해 질 녘 → 야경', clock: false, view3d: true },
-  { id: 'train', name: '달리는 기차 비즈니스석', sub: '비 오는 낮 · 2D 전용', clock: false, view3d: false },
+  { id: 'train', name: '달리는 기차 비즈니스석', sub: '비 오는 낮 · 폰으로 두는 체스', clock: false, view3d: true, phone: true },
 ];
